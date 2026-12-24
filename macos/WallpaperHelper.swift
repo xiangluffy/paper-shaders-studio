@@ -343,7 +343,7 @@ final class HTTPConnection {
 final class HelperHTTPServer {
     private var listener: NWListener?, connections: [UUID: HTTPConnection] = [:]
     private let queue = DispatchQueue(label: "cv.focuslab.helper.http.listener")
-    func start(app: WallpaperDaemonDelegate) throws {
+    func start(app: WallpaperDaemonDelegate, onReady: @escaping () -> Void) throws {
         let params = NWParameters.tcp; params.requiredLocalEndpoint = .hostPort(host: .ipv4(.loopback), port: 47321)
         params.allowLocalEndpointReuse = false; params.includePeerToPeer = false
         let listener = try NWListener(using: params)
@@ -353,9 +353,17 @@ final class HelperHTTPServer {
             session.onClose = { [weak self] in self?.queue.async { [weak self] in self?.connections.removeValue(forKey: id) } }; session.start()
         }
         listener.stateUpdateHandler = { state in
+            if case .ready = state { DispatchQueue.main.async(execute: onReady) }
             if case .failed(let error) = state {
                 let occupied = error == NWError.posix(.EADDRINUSE)
-                printJSON(["ok": false, "error": ["code": occupied ? "port_in_use" : "helper_error", "message": occupied ? "Port 47321 is already in use." : "Could not start the loopback listener.", "retryable": true]])
+                var owner = ""
+                if occupied {
+                    let process = Process(), pipe = Pipe(); process.executableURL = URL(fileURLWithPath: "/usr/sbin/lsof")
+                    process.arguments = ["-nP", "-iTCP:47321", "-sTCP:LISTEN", "-Fpc"]
+                    process.standardOutput = pipe; process.standardError = FileHandle.nullDevice
+                    if (try? process.run()) != nil { process.waitUntilExit(); owner = String(data: pipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? "" }
+                }
+                printJSON(["ok": false, "error": ["code": occupied ? "port_in_use" : "helper_error", "message": occupied ? "Port 47321 is already in use. \(owner.trimmingCharacters(in: .whitespacesAndNewlines))" : "Could not start the loopback listener.", "retryable": true]])
                 DispatchQueue.main.async { NSApp.terminate(nil) }
             }
         }
@@ -390,11 +398,14 @@ final class WallpaperDaemonDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory); topologySignature = jsonData(displayInfos())
-        restoreModel(); setupObservers(); setupMenu()
-        do { try server.start(app: self) } catch {
+        do { try server.start(app: self) { [weak self] in self?.listenerReady() } } catch {
             printJSON(["ok": false, "error": ["code": "port_in_use", "message": "Could not bind 127.0.0.1:47321.", "retryable": true]])
             NSApp.terminate(nil); return
         }
+    }
+    private func listenerReady() {
+        // A conflicting process must fail before restoring any media or changing the menu/model.
+        restoreModel(); setupObservers(); setupMenu()
         for sig in [SIGTERM, SIGINT] {
             signal(sig, SIG_IGN); let source = DispatchSource.makeSignalSource(signal: sig, queue: .main)
             source.setEventHandler { NSApp.terminate(nil) }; source.resume(); signals.append(source)
@@ -951,6 +962,23 @@ let command = CommandLine.arguments.dropFirst().first ?? "--serve"
 switch command {
 case "--self-test": selfTest()
 case "--list-displays": printJSON(displayInfos())
+case "--diagnose":
+    // Read-only local diagnostic uses the same origin-bound Keychain credential and
+    // authenticated protocol as the website. The credential is never printed.
+    let origin = argument("--origin") ?? "http://127.0.0.1:4173"
+    guard allowedOrigin(origin), let token = PairingStore().token(for: origin) else {
+        printJSON(["ok": false, "error": "No readable pairing for this origin; pair from the website first."]); exit(1)
+    }
+    var request = URLRequest(url: URL(string: "http://127.0.0.1:47321/status")!)
+    request.timeoutInterval = 4; request.setValue(origin, forHTTPHeaderField: "Origin")
+    request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization"); request.setValue(helperProtocol, forHTTPHeaderField: "X-FocusLab-Protocol")
+    let finished = DispatchSemaphore(value: 0)
+    URLSession.shared.dataTask(with: request) { data, _, error in
+        if let data = data, let object = try? JSONSerialization.jsonObject(with: data) { printJSON(object) }
+        else { printJSON(["ok": false, "error": error?.localizedDescription ?? "No status response"] ) }
+        finished.signal()
+    }.resume()
+    if finished.wait(timeout: .now() + 5) == .timedOut { printJSON(["ok": false, "error": "Diagnostic request timed out"]); exit(1) }
 case "--get-desktop-images": printJSON(NSScreen.screens.map { ["id": displayID($0), "imagePath": NSWorkspace.shared.desktopImageURL(for: $0)?.path ?? ""] })
 case "--status":
     let url = appSupportDir().appendingPathComponent("state.json")
