@@ -33,7 +33,7 @@ internal sealed class DisplayService
     {
         var displays = new List<DisplayInfo>();
         if (!OperatingSystem.IsWindows()) return displays;
-        EnumDisplayMonitors(IntPtr.Zero, IntPtr.Zero, (IntPtr monitor, IntPtr hdc, ref Rect clip) =>
+        EnumDisplayMonitors(IntPtr.Zero, IntPtr.Zero, (IntPtr monitor, IntPtr hdc, ref Rect clip, IntPtr data) =>
         {
             var info = new MonitorInfoEx { CbSize = Marshal.SizeOf<MonitorInfoEx>() };
             if (!GetMonitorInfo(monitor, ref info)) return true;

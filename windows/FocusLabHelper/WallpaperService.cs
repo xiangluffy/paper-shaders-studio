@@ -37,7 +37,7 @@ internal sealed class WallpaperService
         Directory.CreateDirectory(_mediaDirectory);
     }
 
-    public IReadOnlyCollection<OperationData> Operations => _operations.Values;
+    public IReadOnlyCollection<OperationData> Operations => _operations.Values.ToArray();
     public string DisplayTopologyRevision => _displays.TopologyRevision();
 
     public StatusData Status(TokenStore tokens)
