@@ -1,0 +1,18 @@
+{
+  "ok": true,
+  "browser": "Chrome headless, independent temporary profile",
+  "rows": [
+    {
+      "platform": "darwin",
+      "name": "FocusLab-Wallpaper-Helper-macOS.zip",
+      "bytes": 396111,
+      "sha256": "0115ffdcbaeb1be6ae68970225e85b9a61b68e559bc0777805463a81cc0e7fa2"
+    },
+    {
+      "platform": "win32",
+      "name": "FocusLab-Wallpaper-Helper-Windows-x64.zip",
+      "bytes": 83938733,
+      "sha256": "ddb3b2313e9fe48f048236a743425768e009b40900261c7187ac5647974877c2"
+    }
+  ]
+}

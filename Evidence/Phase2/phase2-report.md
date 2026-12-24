@@ -1,7 +1,7 @@
 # FocusLab Helper Phase 2 acceptance record
 
 Branch `feat/desktop-helper-v1`; base `755a27f8e2cbbb7793e92d22c2f9b417cdf3ab3c`.
-Integrated implementation `4dbea2ee384901c48b71cb04e6bce2cfe61a24d7`; Windows source `0e60e2d93847efdd74be209ac0b3fc6d73d4edd5`.
+Integrated implementation `4dbea2ee384901c48b71cb04e6bce2cfe61a24d7`; Windows source `6a8fa5b8b64f2c79adf3423833e3fbceabe3020f`.
 
 **Acceptance remains in progress.** Window 1 ended with the original desktop restored. Final dynamic playback, menu revoke-all and final dual-package browser downloads still require the next agreed GUI window; CI does not replace them.
 
@@ -47,23 +47,23 @@ Independent port-conflict regression subsequently passed without a GUI window: a
 
 ## Windows Actions
 
-Final source run [51667929537](https://github.com/xiangluffy/paper-shaders-studio/actions/runs/51667929537), head `0e60e2d93847efdd74be209ac0b3fc6d73d4edd5`, **succeeded**. Later branch changes affect only Mac/frontend/docs, not this Windows source/workflow.
+Final source run [51670626319](https://github.com/xiangluffy/paper-shaders-studio/actions/runs/51670626319), head `6a8fa5b8b64f2c79adf3423833e3fbceabe3020f`, **succeeded**. Later branch changes affect only Mac/frontend/docs, not this Windows source/workflow.
 
 Verified intermediate [51666581429](https://github.com/xiangluffy/paper-shaders-studio/actions/runs/51666581429), head `5d11d97bca628f17d1ad4feba5a47c2409afcf4e`, succeeded: compile, DPAPI/file/state tests, actual HTTP host/origin/auth/PNA/version/revoke tests, published EXE self-test and actual C#→TypeScript status validation.
 
-Final outer [artifact17801826259](https://github.com/xiangluffy/paper-shaders-studio/actions/runs/51667929537/artifacts/17801826259) (`FocusLab-Wallpaper-Helper-Windows-x64`) is83713382 bytes. Actual inner `FocusLab-Wallpaper-Helper-Windows-x64.zip` is83951605 bytes, SHA `4ce9653f19398fd8a24095395b9f5acba3620474e0e645c56a4b3da501c6c038`. Different archives; sizes/hashes are not interchangeable. Downloaded and extracted contents:
+Final outer [artifact17801783401](https://github.com/xiangluffy/paper-shaders-studio/actions/runs/51670626319/artifacts/17801783401) (`FocusLab-Wallpaper-Helper-Windows-x64`) is83704766 bytes. Actual inner `FocusLab-Wallpaper-Helper-Windows-x64.zip` is83938733 bytes, SHA `ddb3b2313e9fe48f048236a743425768e009b40900261c7187ac5647974877c2`. Different archives; sizes/hashes are not interchangeable. Downloaded and extracted contents:
 
 | File | Bytes |
 | --- | ---: |
-| FocusLabHelper.exe | 200999447 |
-| FocusLabHelper.pdb | 50380 |
+| FocusLabHelper.exe | 201007639 |
+| FocusLabHelper.pdb | 52688 |
 | FocusLabHelper.staticwebassets.endpoints.json | 53 |
 | INSTALL.txt | 1039 |
 | RUNTIME.json | 763 |
-| status-fixture.json | 324 |
+| status-fixture.json | 322 |
 | web.config | 481 |
 
-Downloaded outer-container SHA is `df94ef6b5de4a1c4640fbac70adc1d2117bdc5d41590cb8262f80f0c14146a2b`; archive integrity check and actual inner extraction passed. The extracted status fixture also passed the current real TypeScript client locally.
+Downloaded outer-container SHA is `3da8f7c4e206b83cee50a2c3de5e2c80432e8c6707e8e3288afe3e540614c9e9`; archive integrity check and actual inner extraction passed. The extracted status fixture also passed the current real TypeScript client locally.
 
 Package is **self-contained x64**, not the earlier sub-2MB framework-dependent claim. Runtimeconfig includes .NETCore/WindowsDesktop/ASP.NET10.0.16 and requires no external shared framework. Including these runtimes avoids any SDK/ASP.NET installation on XZ-PC at the cost of about84MB ZIP. It is unsigned. Windows visible desktop/Explorer/Win+D/150%DPI/RTX decode and Chrome/Edge LNA remain Ace Phase3.
 
@@ -71,7 +71,7 @@ Package is **self-contained x64**, not the earlier sub-2MB framework-dependent c
 
 1. Open final successful Actions run above, download Artifacts → `FocusLab-Wallpaper-Helper-Windows-x64`. Extract outer GitHub ZIP, then inner same-stem ZIP. Check inner hash using `Get-FileHash` against its `.sha256` file.
 2. Double-click `FocusLabHelper.exe`; if SmartScreen appears, More info → Run anyway only after checking source. Test package is unsigned. Tray has manual controls, revoke-all and exit. `./FocusLabHelper.exe --register-wake` registers pure wake; `--unregister-wake` removes only this installation's URI; `--revoke` removes DPAPI pairings.
-3. Download/extract source ZIP: `https://github.com/xiangluffy/paper-shaders-studio/archive/4dbea2ee384901c48b71cb04e6bce2cfe61a24d7.zip`. Use existing Node:
+3. Download/extract source ZIP: `https://github.com/xiangluffy/paper-shaders-studio/archive/6a8fa5b8b64f2c79adf3423833e3fbceabe3020f.zip`. Use existing Node:
 
 ```powershell
 npm ci
@@ -88,3 +88,9 @@ Download constants: `VITE_HELPER_MAC_URL` / `VITE_HELPER_WIN_URL`, template `.en
 ## Privacy and scope
 
 No main merge, Release/pre-release, deployment, pack:share run, Obsidian write or private design publication. Tracked-source scan found no personal absolute path/credential pattern. Tokens never enter URLs/public logs/evidence/screenshots. Original wallpaper URL/restoration files remain ignored locally; only comparison outcomes are public.
+
+## Final browser downloads and review closure
+
+Independent Chrome159 headless,1920×1080/DPR1, used actual mouse input on the preview download buttons and saved both real archives. Mac396111 bytes/SHA0115ffdcbaeb1be6ae68970225e85b9a61b68e559bc0777805463a81cc0e7fa2; Windows83938733 bytes/SHAddb3b2313e9fe48f048236a743425768e009b40900261c7187ac5647974877c2. Both matched the served manifest; full result in helper-download-browser.json. This proves browser download, not Mac desktop playback or Windows native runtime. Repeat with node scripts/verify-helper-downloads.mjs against the running static preview.
+
+The independent source rereview closed R01–R20, including final R14 increment at6a8fa5b. Its source review does not replace the pending Mac dynamic/menu/restore window or Ace system tests.
