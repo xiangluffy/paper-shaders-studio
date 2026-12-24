@@ -12,6 +12,7 @@ internal static class Program
         if (args.Any(a => a.Equals("--self-test", StringComparison.OrdinalIgnoreCase)))
         {
             Environment.ExitCode = ProtocolSelfTest.Run();
+            Console.Error.WriteLine($"FocusLab self-test exit code: {Environment.ExitCode}");
             return;
         }
         if (args.Any(a => a.Equals("--status-fixture", StringComparison.OrdinalIgnoreCase)))
