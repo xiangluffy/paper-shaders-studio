@@ -12,6 +12,8 @@ internal sealed class WallpaperService : IDisposable
     private readonly ConcurrentDictionary<string, string> _idempotency = new(StringComparer.Ordinal);
     private readonly Dictionary<string, DisplayService.DisplayMonitor[]> _targets = new(StringComparer.Ordinal);
     private readonly Dictionary<string, Assignment> _assignments = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, string> _stagedPaths = new(StringComparer.Ordinal);
+    private readonly MediaRetention _retention;
     private readonly string _mediaDirectory;
     private string? _activeOperation;
     private long _stateRevision;
@@ -26,6 +28,7 @@ internal sealed class WallpaperService : IDisposable
         _displays = displays;
         _mediaDirectory = directory ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "FocusLabHelper", "media");
         Directory.CreateDirectory(_mediaDirectory);
+        _retention = new MediaRetention(_mediaDirectory);
         foreach (var stale in Directory.EnumerateFiles(_mediaDirectory, "*.part")) TryDelete(stale);
     }
 
@@ -45,10 +48,12 @@ internal sealed class WallpaperService : IDisposable
         lock (_gate)
         {
             var current = _displays.Enumerate();
+            var removedDisplay = false;
             foreach (var id in _assignments.Keys.Except(current.Select(d => d.Id), StringComparer.OrdinalIgnoreCase).ToArray())
             {
-                _assignments[id].Host?.Dispose(); _assignments.Remove(id); Changed();
+                _assignments[id].Host?.Dispose(); _assignments.Remove(id); Changed(); removedDisplay = true;
             }
+            if (removedDisplay) PruneMediaLocked();
             var displays = current.Select(d => _assignments.TryGetValue(d.Id, out var a)
                 ? d with { State = a.State, Mode = a.Mode, Resolution = a.Resolution, PresetTitle = a.Title, LastError = a.Error }
                 : d with { State = "idle" }).ToArray();
@@ -106,7 +111,7 @@ internal sealed class WallpaperService : IDisposable
     public async Task<OperationData> UploadAndQueueAsync(OperationData operation, WallpaperBody body, HttpRequest request, string kind, CancellationToken uploadCancellation)
     {
         string path;
-        try { path = await SaveMediaAsync(body, request, kind, uploadCancellation); }
+        try { path = await SaveMediaAsync(body, request, kind, uploadCancellation, operation.Id); }
         catch (Exception ex)
         {
             lock (_gate)
@@ -115,10 +120,12 @@ internal sealed class WallpaperService : IDisposable
                 var result = UpdateOperation(operation.Id, ex is OperationCanceledException ? "cancelled" : "failed", ex.Message);
                 if (_activeOperation == operation.Id) _activeOperation = null;
                 _targets.Remove(operation.Id);
+                _stagedPaths.Remove(operation.Id); PruneMediaLocked();
                 if (_operationCancellation.TryRemove(operation.Id, out var source)) source.Dispose();
                 return result;
             }
         }
+        lock (_gate) _stagedPaths[operation.Id] = path;
         var context = new DefaultHttpContext();
         context.Request.Headers["X-FocusLab-Operation-Id"] = request.Headers["X-FocusLab-Operation-Id"];
         var operationToken = TokenFor(operation.Id);
@@ -135,7 +142,8 @@ internal sealed class WallpaperService : IDisposable
         try
         {
             if (body.Resolution is not (null or "1080p" or "4k")) throw new OperationException("invalid_media", "Resolution must be 1080p or 4k");
-            path = preparedPath ?? await SaveMediaAsync(body, request, kind, cancellation);
+            path = preparedPath ?? await SaveMediaAsync(body, request, kind, cancellation, operation.Id);
+            lock (_gate) _stagedPaths[operation.Id] = path;
             DisplayService.DisplayMonitor[] targets;
             lock (_gate) { targets = CheckReady(operation, cancellation); UpdateOperation(operation.Id, "applying"); }
             if (kind == "live")
@@ -179,6 +187,7 @@ internal sealed class WallpaperService : IDisposable
                     _assignments[display.Info.Id] = next; old?.Host?.Dispose();
                 }
                 committed = true; staged.Clear(); Changed();
+                _stagedPaths.Remove(operation.Id); PruneMediaLocked();
                 return UpdateOperation(operation.Id, "completed");
             }
         }
@@ -200,6 +209,7 @@ internal sealed class WallpaperService : IDisposable
             {
                 if (_activeOperation == operation.Id) _activeOperation = null;
                 _targets.Remove(operation.Id); Changed();
+                _stagedPaths.Remove(operation.Id); PruneMediaLocked();
                 if (_operationCancellation.TryRemove(operation.Id, out var source)) source.Dispose();
             }
         }
@@ -246,6 +256,7 @@ internal sealed class WallpaperService : IDisposable
                     }
                 }
                 Changed();
+                PruneMediaLocked();
             }
             catch (OperationException ex) { operation = operation with { State = "failed", Error = new(ex.Code, ex.Message, ex.Code == "busy") }; }
             _operations[operation.Id] = operation; RememberIdempotency(idempotencyKey, operation.Id); return operation;
@@ -277,13 +288,16 @@ internal sealed class WallpaperService : IDisposable
             foreach (var source in _operationCancellation.Values) source.Cancel();
             foreach (var assignment in _assignments.Values) assignment.Host?.Dispose();
             _assignments.Clear();
+            PruneMediaLocked();
+            _stagedPaths.Clear();
         }
     }
 
-    private async Task<string> SaveMediaAsync(WallpaperBody body, HttpRequest request, string kind, CancellationToken cancellation)
+    private async Task<string> SaveMediaAsync(WallpaperBody body, HttpRequest request, string kind, CancellationToken cancellation, string operationId)
     {
         var destination = Path.Combine(_mediaDirectory, Guid.NewGuid().ToString("N") + (kind == "live" ? ".mp4" : ".png"));
         var temporary = destination + ".part";
+        lock (_gate) _stagedPaths[operationId] = destination;
         try
         {
             var limit = kind == "live" ? Protocol.LiveMaxBytes : 64 * 1024 * 1024;
@@ -335,6 +349,12 @@ internal sealed class WallpaperService : IDisposable
     }
 
     private static void TryDelete(string path) { try { File.Delete(path); } catch { } }
+    private void PruneMediaLocked()
+    {
+        var protectedPaths = _assignments.Values.SelectMany(a => new[] { a.Path, a.StaticPath })
+            .Concat(_stagedPaths.Values).Where(path => !string.IsNullOrWhiteSpace(path)).Select(path => path!);
+        _retention.Prune(protectedPaths, DesktopWallpaperService.ReadReferencedPaths);
+    }
     private static string NormalizeResolution(string? resolution) => resolution == "1080p" ? "1080p" : "4k";
     private OperationData UpdateOperation(string id, string state, string? error = null)
     {

@@ -69,9 +69,47 @@ internal static class ProtocolSelfTest
             if (stop.State != "completed" || wallpaper.Control("stop", null, "fixture-a", "stop-once").Id != stop.Id) return 22;
             if (wallpaper.Control("pause", null, "fixture-a", "pause-idle").Error?.Code != "invalid_state") return 23;
             if (wallpaper.Cancel(stop.Id).State != "completed") return 24;
+            var retentionDirectory = Path.Combine(directory, "retention");
+            Directory.CreateDirectory(retentionDirectory);
+            var activeA = CreateMediaFixture(retentionDirectory, 1, "png");
+            var activeB = CreateMediaFixture(retentionDirectory, 2, "mp4");
+            var staticFallback = CreateMediaFixture(retentionDirectory, 3, "png");
+            var staged = CreateMediaFixture(retentionDirectory, 4, "mp4");
+            var systemReferenced = CreateMediaFixture(retentionDirectory, 5, "png");
+            var inactive = Enumerable.Range(6, 6).Select(index => CreateMediaFixture(retentionDirectory, index, index % 2 == 0 ? "png" : "mp4")).ToArray();
+            var newestInactive = inactive.OrderByDescending(File.GetLastWriteTimeUtc).Take(2).ToArray();
+            var foreign = Path.Combine(retentionDirectory, "other-app-media.png"); File.WriteAllBytes(foreign, new byte[] { 1 });
+            var symlink = Path.Combine(retentionDirectory, Guid.NewGuid().ToString("N") + ".png");
+            try { File.CreateSymbolicLink(symlink, foreign); } catch { Console.WriteLine("Symlink creation unavailable: reparse guard remains covered by source review."); symlink = string.Empty; }
+            var retention = new MediaRetention(retentionDirectory);
+            var removed = retention.Prune(new[] { activeA, activeB, staticFallback, staged },
+                () => new DesktopReferenceSnapshot(new[] { systemReferenced }, false));
+            if (removed != 4 || !File.Exists(activeA) || !File.Exists(activeB) || !File.Exists(staticFallback) ||
+                !File.Exists(staged) || !File.Exists(systemReferenced) || !File.Exists(foreign) ||
+                (symlink.Length > 0 && !File.Exists(symlink))) return 25;
+            if (newestInactive.Any(path => !File.Exists(path))) return 26;
+            var uncertain = retention.Prune(Array.Empty<string>(), () => new DesktopReferenceSnapshot(Array.Empty<string>(), true));
+            if (uncertain != 0 || inactive.Any(path => File.Exists(path) && !newestInactive.Contains(path))) return 27;
+            var switched = retention.Prune(new[] { activeB, staticFallback },
+                () => new DesktopReferenceSnapshot(new[] { activeB }, false));
+            if (switched != 3 || !File.Exists(activeB) || !File.Exists(staticFallback) ||
+                !File.Exists(activeA) || !File.Exists(staged) || File.Exists(systemReferenced) || newestInactive.Any(File.Exists)) return 28;
+            var replacement = CreateMediaFixture(retentionDirectory, 0, "png");
+            var replacement2 = CreateMediaFixture(retentionDirectory, -1, "mp4");
+            retention.Prune(new[] { activeB, staticFallback }, () => new DesktopReferenceSnapshot(new[] { staticFallback }, false));
+            if (File.Exists(activeA) || File.Exists(staged) || !File.Exists(replacement) || !File.Exists(replacement2) ||
+                !File.Exists(activeB) || !File.Exists(staticFallback)) return 29;
         }
         finally { Directory.Delete(directory, true); }
-        Console.WriteLine("FocusLab self-test passed: protocol, wake, DPAPI origin/restart/revoke, raw media, stream limit, cancel/busy, topology, control idempotency.");
+        Console.WriteLine("FocusLab self-test passed: protocol, wake, DPAPI origin/restart/revoke, raw media, stream limit, cancel/busy, topology, control idempotency, media retention.");
         return 0;
+    }
+
+    private static string CreateMediaFixture(string directory, int order, string extension)
+    {
+        var path = Path.Combine(directory, Guid.NewGuid().ToString("N") + "." + extension);
+        File.WriteAllBytes(path, new byte[] { 1, 2, 3 });
+        File.SetLastWriteTimeUtc(path, DateTime.UtcNow.AddMinutes(-order));
+        return path;
     }
 }

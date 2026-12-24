@@ -98,6 +98,34 @@ internal static class DesktopWallpaperService
         finally { if (instance is not null && Marshal.IsComObject(instance)) Marshal.FinalReleaseComObject(instance); }
     }
 
+    public static DesktopReferenceSnapshot ReadReferencedPaths()
+    {
+        if (!OperatingSystem.IsWindows()) return new DesktopReferenceSnapshot(Array.Empty<string>(), false);
+        object? instance = null;
+        try
+        {
+            instance = Activator.CreateInstance(Type.GetTypeFromCLSID(DesktopWallpaperClass, true)!);
+            var desktop = (IDesktopWallpaper)instance!;
+            desktop.GetMonitorDevicePathCount(out var count);
+            var paths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            for (uint index = 0; index < count; index++)
+            {
+                desktop.GetMonitorDevicePathAt(index, out var monitorId);
+                desktop.GetWallpaper(monitorId, out var path);
+                if (!string.IsNullOrWhiteSpace(path)) paths.Add(path);
+            }
+            return new DesktopReferenceSnapshot(paths, false);
+        }
+        catch
+        {
+            return new DesktopReferenceSnapshot(Array.Empty<string>(), true);
+        }
+        finally
+        {
+            if (instance is not null && Marshal.IsComObject(instance)) Marshal.FinalReleaseComObject(instance);
+        }
+    }
+
     private static IEnumerable<uint> SelectedIndices(IDesktopWallpaper desktop, string? target,
         IReadOnlyList<DisplayService.DisplayMonitor> displays, uint count)
     {
