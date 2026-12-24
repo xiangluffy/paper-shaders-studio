@@ -1,0 +1,27 @@
+{
+  "phase": "phase1",
+  "engines": {"paper": 96, "lumen": 18, "gradient": 12, "cosmos": 6},
+  "presets": 132,
+  "thumbnails": {
+    "generated": 132,
+    "failed": 0,
+    "staleRemoved": 0,
+    "dimensions": "512x288",
+    "format": "WebP",
+    "broken": 0,
+    "missingIds": [],
+    "extraIds": []
+  },
+  "headlessChrome": {
+    "drawerCards": 132,
+    "loadedImages": 132,
+    "brokenImages": 0,
+    "popover": {"left": 537.56, "right": 894.44, "top": 214.14, "bottom": 476.48, "viewportWidth": 1440, "viewportHeight": 757},
+    "favoriteSnapshot": "data:image/webp;base64",
+    "legacyRain": {"activePreset": "paper-meshgradient-default", "rainState": false, "rainFavorite": false, "validFavoritePreserved": true},
+    "unhandledExceptions": 0,
+    "externalRequests": 0
+  },
+  "checks": {"npmTest": "22 passed", "npmBuild": "passed", "gitDiffCheck": "clean", "sensitiveScan": "no matches"},
+  "deployment": {"deployed": false, "packShare": false}
+}

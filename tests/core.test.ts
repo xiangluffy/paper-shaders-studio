@@ -10,7 +10,6 @@ import {
   PAPER_COLOR_MAX,
   PAPER_PRESETS,
   PRESET_BY_ID,
-  RAIN_PRESETS,
   buildProceduralTextureUri,
   generateHarmoniousPalette,
   resizePalette,
@@ -59,18 +58,17 @@ function createMemoryStorage(): StorageLike {
   };
 }
 
-test('138 unique presets map to real upstream exports, all 9 LUMEN modes, 3 Gradient meshes, 6 Rain and 6 Cosmos presets', () => {
-  assert.equal(ALL_PRESETS.length, 138);
-  assert.equal(new Set(ALL_PRESETS.map((p) => p.id)).size, 138);
+test('132 unique presets map to real upstream exports, all 9 LUMEN modes, 3 Gradient meshes and 6 Cosmos presets', () => {
+  assert.equal(ALL_PRESETS.length, 132);
+  assert.equal(new Set(ALL_PRESETS.map((p) => p.id)).size, 132);
   assert.deepEqual(
     [
       PAPER_PRESETS.length,
       LUMEN_PRESETS.length,
       GRADIENT_PRESETS.length,
-      RAIN_PRESETS.length,
       COSMOS_PRESETS.length,
     ],
-    [96, 18, 12, 6, 6]
+    [96, 18, 12, 6]
   );
   assert.equal(new Set(PAPER_PRESETS.map((p) => p.component)).size, 23);
   for (const p of PAPER_PRESETS) assert.ok(Paper[p.component], p.component);
@@ -86,7 +84,7 @@ test('138 unique presets map to real upstream exports, all 9 LUMEN modes, 3 Grad
     new Set(COSMOS_PRESETS.map((p) => p.cosmosMode)),
     new Set(['aurora', 'starfield', 'nebula', 'singularity'])
   );
-  for (const engine of ['paper', 'lumen', 'gradient', 'rain', 'cosmos'] as const) {
+  for (const engine of ['paper', 'lumen', 'gradient', 'cosmos'] as const) {
     assert.equal(ALL_PRESETS[ENGINE_META[engine].firstIndex].engine, engine);
   }
 });
@@ -107,7 +105,7 @@ test('color capability enforces min >= 2 and exact upstream max per shader compo
       assert.equal(Boolean(cap.fixed), Boolean(PAPER_COLOR_MAX[preset.component].fixed));
     } else if (preset.engine === 'lumen') {
       assert.equal(cap.max, 4);
-    } else if (preset.engine === 'rain' || preset.engine === 'cosmos') {
+    } else if (preset.engine === 'cosmos') {
       assert.equal(cap.max, 5);
     } else {
       assert.equal(cap.max, 3);
@@ -169,7 +167,6 @@ test('speed-driven full loop cycle computes exact clamped cycle duration for all
 
 test('unidirectional dual-phase crossfade closes seamlessly without reversal', () => {
   assert.equal(resolveLoopStrategy('lumen'), 'lumen-native');
-  assert.equal(resolveLoopStrategy('rain'), 'shader-native-loop');
   assert.equal(resolveLoopStrategy('cosmos'), 'shader-native-loop');
   assert.equal(resolveLoopStrategy('paper', 'FlutedGlass'), 'rotation-cycle');
   assert.equal(resolveLoopStrategy('paper', 'Waves'), 'rotation-cycle');
@@ -177,17 +174,14 @@ test('unidirectional dual-phase crossfade closes seamlessly without reversal', (
   assert.equal(resolveLoopStrategy('paper', 'MeshGradient'), 'dual-phase-crossfade');
   assert.equal(resolveLoopStrategy('gradient'), 'dual-phase-crossfade');
 
-  // Rain & Cosmos native unidirectional closed-phase loop
-  const rainCycle = computeLoopCycleDuration({ engine: 'rain', speed: 0.8 });
-  assert.equal(rainCycle.cycleSec, 15.0);
-  assert.equal(rainCycle.strategy, 'shader-native-loop');
+  // Cosmos native unidirectional closed-phase loop
   const cosmosCycle = computeLoopCycleDuration({ engine: 'cosmos', speed: 1.0 });
   assert.equal(cosmosCycle.cycleSec, 12.0);
   assert.equal(cosmosCycle.strategy, 'shader-native-loop');
   const nativeEnd = computeUnidirectionalSample({
     phase: 1,
-    cycleSec: rainCycle.cycleSec,
-    effectiveSpeed: rainCycle.effectiveSpeed,
+    cycleSec: cosmosCycle.cycleSec,
+    effectiveSpeed: cosmosCycle.effectiveSpeed,
     strategy: 'shader-native-loop',
   });
   assert.equal(nativeEnd.alpha, 0);
@@ -237,7 +231,7 @@ test('unidirectional dual-phase crossfade closes seamlessly without reversal', (
   }
 });
 
-test('all 138 presets expose real open-source / shader parameter schemas and persist isolated favorites', () => {
+test('all 132 presets expose real open-source / shader parameter schemas, persist isolated favorites, and ignore legacy removed engines', () => {
   for (const preset of ALL_PRESETS) {
     const schema = getParamSchemaForPreset(preset);
     assert.ok(schema.length >= 2, `${preset.id} should have real param controls`);
@@ -245,14 +239,9 @@ test('all 138 presets expose real open-source / shader parameter schemas and per
     assert.equal(isTuningStateModified(preset, def), false, preset.id);
   }
 
-  // Verify rain & cosmos exact param keys and isolated persistence
-  const rainPreset = PRESET_BY_ID['rain-tokyo-neon'];
+  // Verify cosmos exact param keys and isolated persistence
   const auroraPreset = PRESET_BY_ID['cosmos-aurora-iceland'];
   const starPreset = PRESET_BY_ID['cosmos-star-voyage'];
-  assert.deepEqual(
-    getParamSchemaForPreset(rainPreset).map((f) => f.key),
-    ['rainAmount', 'dropScale', 'fogBlur', 'refraction', 'bokehIntensity', 'windAngle', 'trails']
-  );
   assert.deepEqual(
     getParamSchemaForPreset(auroraPreset).map((f) => f.key),
     ['curtainLayers', 'foldScale', 'shimmer', 'starDensity', 'horizonGlow', 'elevation']
@@ -262,21 +251,56 @@ test('all 138 presets expose real open-source / shader parameter schemas and per
     ['starDensity', 'depthLayers', 'nebulaIntensity', 'twinkle', 'glow', 'coreScale']
   );
 
+  // Legacy removed rain entries in localStorage must be silently skipped without losing other engines
   const mem = createMemoryStorage();
-  let store = createEmptyStorage();
-  const rainDef = getDefaultTuningState(rainPreset);
-  const rainTuned = { ...rainDef, params: { ...rainDef.params, rainAmount: 1.4, windAngle: -0.25 } };
-  store = updatePresetTuning(store, rainPreset.id, rainTuned);
-  const favRes = addFavoriteRecipe(store, auroraPreset, {
-    ...getDefaultTuningState(auroraPreset),
-    params: { ...getDefaultTuningState(auroraPreset).params, foldScale: 1.8 },
-  });
-  store = favRes.data;
-  saveStudioStorage(store, mem);
+  const meshPreset = PRESET_BY_ID['paper-meshgradient-default'];
+  const legacyPayload = {
+    version: 2,
+    presetStates: {
+      'rain-tokyo-neon': { colors: ['#00e5ff', '#ff2e93'], colorBack: '#060914', colorCount: 2, speed: 1.0, params: {} },
+      [meshPreset.id]: { ...getDefaultTuningState(meshPreset), speed: 1.5 },
+    },
+    favorites: [
+      {
+        id: 'fav_legacy_rain',
+        presetId: 'rain-tokyo-neon',
+        title: '旧雨夜收藏',
+        engine: 'rain',
+        createdAt: 100,
+        updatedAt: 100,
+        state: { colors: ['#00e5ff', '#ff2e93'], colorBack: '#060914', colorCount: 2, speed: 1.0, params: {} },
+      },
+      {
+        id: 'fav_aurora_keep',
+        presetId: auroraPreset.id,
+        title: '冰岛极光收藏',
+        engine: 'cosmos',
+        createdAt: 200,
+        updatedAt: 200,
+        state: {
+          ...getDefaultTuningState(auroraPreset),
+          params: { ...getDefaultTuningState(auroraPreset).params, foldScale: 1.8 },
+        },
+      },
+    ],
+    session: {
+      viewMode: 'preset',
+      activePresetId: 'rain-tokyo-neon',
+      activeFavoriteId: 'fav_legacy_rain',
+      resolution: '1080p',
+    },
+  };
+  mem.setItem(STORAGE_KEY, JSON.stringify(legacyPayload));
+
   const loaded = loadStudioStorage(mem);
-  assert.equal(loaded.presetStates[rainPreset.id].params.rainAmount, 1.4);
+  assert.equal(loaded.presetStates['rain-tokyo-neon'], undefined);
+  assert.equal(loaded.presetStates[meshPreset.id].speed, 1.5);
+  assert.equal(loaded.favorites.length, 1);
+  assert.equal(loaded.favorites[0].id, 'fav_aurora_keep');
   assert.equal(loaded.favorites[0].engine, 'cosmos');
   assert.equal(loaded.favorites[0].state.params.foldScale, 1.8);
+  assert.equal(loaded.session.activePresetId, ALL_PRESETS[0].id);
+  assert.equal(loaded.session.activeFavoriteId, 'fav_aurora_keep');
 });
 
 test('localStorage V2 auto-persistence, isolated favorites, and reset-without-deleting-favorites', () => {

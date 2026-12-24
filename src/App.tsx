@@ -33,6 +33,7 @@ import {
   type VideoRecorderController,
 } from './utils/exporter';
 import { createExportSource } from './utils/render-source';
+import { captureCanvasThumbnailDataUrl } from './utils/thumbnails';
 import {
   UNSUPPORTED_MAC_STATUS,
   fetchMacWallpaperStatus,
@@ -139,7 +140,6 @@ export default function App() {
     variantIndex: number;
     candidates: string[];
   } | null>(null);
-  const [useImageAsRainBg, setUseImageAsRainBg] = useState(false);
   const imagePreviewUrlRef = useRef<string | null>(null);
   const dragDepthRef = useRef(0);
 
@@ -362,7 +362,6 @@ export default function App() {
         },
       }));
       setExportStatus(null);
-      setUseImageAsRainBg(false);
       if (target.engine !== 'lumen') {
         setLumenNativeUI(false);
         setLumenExportInteractive(false);
@@ -391,7 +390,6 @@ export default function App() {
         },
       }));
       setExportStatus(null);
-      setUseImageAsRainBg(false);
       if (targetPreset?.engine !== 'lumen') {
         setLumenNativeUI(false);
         setLumenExportInteractive(false);
@@ -621,7 +619,6 @@ export default function App() {
       imagePreviewUrlRef.current = null;
     }
     setImageRef(null);
-    setUseImageAsRainBg(false);
     setImageExtractError(null);
     wakeHud();
   }, [wakeHud]);
@@ -778,15 +775,9 @@ export default function App() {
     wakeHud();
   }, [isExportBusy, commitActiveTuning, defaultTuning.params, showToast, wakeHud]);
 
-  const activeRainBackgroundUrl =
-    preset.engine === 'rain' && useImageAsRainBg && imageRef?.previewUrl
-      ? imageRef.previewUrl
-      : null;
-
   const hasModifiedSettings =
     isTuningStateModified(preset, activeTuning) ||
-    (preset.engine === 'lumen' && lumenNativeModified) ||
-    Boolean(activeRainBackgroundUrl);
+    (preset.engine === 'lumen' && lumenNativeModified);
 
   // Restore defaults for current wallpaper (or current favorite's state) — NEVER deletes favorites!
   const handleResetDefaults = useCallback(() => {
@@ -799,7 +790,6 @@ export default function App() {
     });
     stageRef.current?.resetDefaults();
     setLumenNativeModified(false);
-    setUseImageAsRainBg(false);
     showToast('已恢复出厂默认设置');
     wakeHud();
   }, [
@@ -822,13 +812,20 @@ export default function App() {
 
   const isCurrentFavorited = Boolean(matchedFavorite);
 
-  // Toggle favorite: exact match removes (unfavorite), unseen recipe saves a new isolated favorite
+  // Toggle favorite: exact match removes (unfavorite), unseen recipe saves a new isolated favorite (+ lightweight snapshot)
   const handleToggleFavorite = useCallback(() => {
     if (isExportBusy) return;
+    const snapshot = captureCanvasThumbnailDataUrl(stageRef.current?.getSourceCanvas());
     setStore((prev) => {
       const curActiveFavId =
         prev.session.viewMode === 'favorites' ? prev.session.activeFavoriteId : null;
-      const result = toggleFavoriteRecipe(prev, preset, activeTuning, curActiveFavId);
+      const result = toggleFavoriteRecipe(
+        prev,
+        preset,
+        activeTuning,
+        curActiveFavId,
+        snapshot
+      );
       showToast(
         result.action === 'added'
           ? `已加入收藏：${result.recipe.title}`
@@ -1003,7 +1000,6 @@ export default function App() {
             hasColorOverride,
             speed: cycleInfo.effectiveSpeed,
             customParams: activeTuning.params,
-            rainBackgroundUrl: activeRainBackgroundUrl,
           },
           width,
           height
@@ -1049,7 +1045,6 @@ export default function App() {
     lumenBaseLoop,
     activeFavorite,
     resolution,
-    activeRainBackgroundUrl,
   ]);
 
   const handleCancelRecord = useCallback(() => {
@@ -1071,7 +1066,6 @@ export default function App() {
               hasColorOverride,
               speed: activeTuning.speed,
               customParams: activeTuning.params,
-              rainBackgroundUrl: activeRainBackgroundUrl,
             },
             width,
             height
@@ -1101,7 +1095,6 @@ export default function App() {
     activeTuning,
     hasColorOverride,
     activeFavorite,
-    activeRainBackgroundUrl,
   ]);
 
   // One-click apply static wallpaper on macOS (supports both 1080p & 4K)
@@ -1123,7 +1116,6 @@ export default function App() {
               hasColorOverride,
               speed: activeTuning.speed,
               customParams: activeTuning.params,
-              rainBackgroundUrl: activeRainBackgroundUrl,
             },
             width,
             height
@@ -1162,7 +1154,6 @@ export default function App() {
     resolution,
     displayTarget,
     displayTitle,
-    activeRainBackgroundUrl,
   ]);
 
   // One-click apply live wallpaper on macOS (renders 1080p/4K seamless loop MP4 + sets fallback PNG + launches detached daemon)
@@ -1200,15 +1191,11 @@ export default function App() {
                 hasColorOverride,
                 speed: cycleInfo.effectiveSpeed,
                 customParams: activeTuning.params,
-                rainBackgroundUrl: activeRainBackgroundUrl,
               },
               width,
               height
             ),
-          time:
-            preset.engine === 'lumen' || preset.engine === 'rain' || preset.engine === 'cosmos'
-              ? 0
-              : 24,
+          time: preset.engine === 'lumen' || preset.engine === 'cosmos' ? 0 : 24,
           speed: cycleInfo.effectiveSpeed,
           engine: preset.engine,
           presetSlug: activeFavorite ? activeFavorite.title : `${preset.codeName}-${preset.label}`,
@@ -1246,7 +1233,6 @@ export default function App() {
               hasColorOverride,
               speed: cycleInfo.effectiveSpeed,
               customParams: activeTuning.params,
-              rainBackgroundUrl: activeRainBackgroundUrl,
             },
             width,
             height
@@ -1313,7 +1299,6 @@ export default function App() {
     resolution,
     displayTarget,
     displayTitle,
-    activeRainBackgroundUrl,
   ]);
 
   const handleCancelMacLive = useCallback(() => {
@@ -1397,7 +1382,6 @@ export default function App() {
         isPageVisible={isPageVisible}
         lumenNativeUI={lumenNativeUI}
         lumenExportInteractive={lumenExportInteractive}
-        rainBackgroundUrl={activeRainBackgroundUrl}
       />
 
       {/* Top-left: Engine switcher + Favorites entry + index */}
@@ -1527,7 +1511,6 @@ export default function App() {
           setStore((prev) => resetAllPresetsTuning(prev));
           stageRef.current?.resetDefaults();
           setLumenNativeModified(false);
-          setUseImageAsRainBg(false);
           showToast('已重置全部壁纸默认态（收藏已保留）');
         }}
         onClose={() => {
@@ -1549,15 +1532,6 @@ export default function App() {
         isExtracting={isExtractingImage}
         errorText={imageExtractError}
         disabled={isExportBusy}
-        isRainEngine={preset.engine === 'rain'}
-        useAsRainBackground={useImageAsRainBg}
-        onToggleRainBackground={(enabled) => {
-          setUseImageAsRainBg(enabled);
-          showToast(
-            enabled ? '已将参考图设为雨窗窗外背景' : '已恢复雨夜程序化夜景光斑'
-          );
-          wakeHud();
-        }}
         onSelectFile={(file) => void handleProcessImageFile(file, 'upload')}
         onChangeMode={handleChangeImageMode}
         onNextVariant={handleNextImageVariant}

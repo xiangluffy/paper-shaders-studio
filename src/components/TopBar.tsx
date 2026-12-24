@@ -14,7 +14,7 @@ interface TopBarProps {
   onToggleLumenNativeUI: () => void;
 }
 
-const ENGINE_ORDER: EngineId[] = ['paper', 'lumen', 'gradient', 'rain', 'cosmos'];
+const ENGINE_ORDER: EngineId[] = ['paper', 'lumen', 'gradient', 'cosmos'];
 
 export function TopBar({
   viewMode,

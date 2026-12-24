@@ -15,7 +15,6 @@ export interface WallpaperConfig {
   hasColorOverride: boolean;
   speed: number;
   customParams: Record<string, unknown>;
-  rainBackgroundUrl?: string | null;
 }
 
 /** One disposable engine at an exact physical resolution; never captures DOM/HUD. */

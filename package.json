@@ -13,6 +13,7 @@
     "preview": "vite preview",
     "test": "node scripts/run-tests.mjs",
     "verify:serve": "node scripts/verify-serve.mjs",
+    "generate:thumbnails": "node scripts/generate-thumbnails.mjs",
     "build:mac-helper": "node scripts/build-mac-helper.mjs",
     "pack:share": "node scripts/pack-share.mjs"
   },

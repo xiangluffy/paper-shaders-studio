@@ -14,9 +14,6 @@ interface ImagePalettePopoverProps {
   isExtracting: boolean;
   errorText: string | null;
   disabled: boolean;
-  isRainEngine?: boolean;
-  useAsRainBackground?: boolean;
-  onToggleRainBackground?: (enabled: boolean) => void;
   onSelectFile: (file: File) => void;
   onChangeMode: (mode: ImagePaletteMode) => void;
   onNextVariant: () => void;
@@ -37,9 +34,6 @@ export function ImagePalettePopover({
   isExtracting,
   errorText,
   disabled,
-  isRainEngine = false,
-  useAsRainBackground = false,
-  onToggleRainBackground,
   onSelectFile,
   onChangeMode,
   onNextVariant,
@@ -145,20 +139,6 @@ export function ImagePalettePopover({
           </button>
         )}
       </div>
-
-      {/* Optional custom rain window backdrop toggle when viewing rain engine */}
-      {isRainEngine && previewUrl && onToggleRainBackground && (
-        <label className="mt-2.5 flex cursor-pointer items-center justify-between gap-2 rounded-xl border border-white/[0.08] bg-white/[0.03] px-2.5 py-2 text-[11.5px] text-slate-200 transition hover:bg-white/[0.06]">
-          <span className="leading-snug">同时作为雨窗窗外背景</span>
-          <input
-            type="checkbox"
-            checked={useAsRainBackground}
-            disabled={disabled || isExtracting}
-            onChange={(e) => onToggleRainBackground(e.target.checked)}
-            className="h-3.5 w-3.5 cursor-pointer accent-[#4F8FFF]"
-          />
-        </label>
-      )}
 
       {/* Mode segmented toggle: 暗室适配 / 忠实原图 */}
       <div className="mt-3 flex items-center justify-between gap-2">

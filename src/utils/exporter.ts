@@ -79,7 +79,7 @@ export function resolveLoopStrategy(
   paperComponent?: PaperComponentName
 ): LoopStrategy {
   if (engine === 'lumen') return 'lumen-native';
-  if (engine === 'rain' || engine === 'cosmos') return 'shader-native-loop';
+  if (engine === 'cosmos') return 'shader-native-loop';
   if (engine === 'paper' && paperComponent && ROTATIONAL_PAPER_COMPONENTS.has(paperComponent)) {
     return 'rotation-cycle';
   }
@@ -291,8 +291,7 @@ export async function capturePngFrame(opts: ExportOptions) {
   const { width, height } = RESOLUTION_SPECS[opts.resolution];
   const source = await opts.acquireSource(width, height);
   try {
-    const isPhaseEngine =
-      opts.engine === 'lumen' || opts.engine === 'rain' || opts.engine === 'cosmos';
+    const isPhaseEngine = opts.engine === 'lumen' || opts.engine === 'cosmos';
     source.renderAt(opts.time ?? 24, isPhaseEngine ? opts.time ?? 0 : 0);
     const output = document.createElement('canvas');
     output.width = width;

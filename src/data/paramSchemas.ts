@@ -364,16 +364,6 @@ export const GRADIENT_PARAM_SCHEMA: ParamFieldSchema[] = [
   },
 ];
 
-export const RAIN_PARAM_SCHEMA: ParamFieldSchema[] = [
-  { key: 'rainAmount', label: '雨量密度', kind: 'range', min: 0.2, max: 1.5, step: 0.05 },
-  { key: 'dropScale', label: '水珠大小', kind: 'range', min: 0.6, max: 1.8, step: 0.05 },
-  { key: 'fogBlur', label: '玻璃雾气', kind: 'range', min: 0.0, max: 1.0, step: 0.02 },
-  { key: 'refraction', label: '折射强度', kind: 'range', min: 0.2, max: 2.0, step: 0.05 },
-  { key: 'bokehIntensity', label: '窗外光斑亮度', kind: 'range', min: 0.0, max: 1.6, step: 0.05 },
-  { key: 'windAngle', label: '风向斜雨', kind: 'range', min: -0.35, max: 0.35, step: 0.02 },
-  { key: 'trails', label: '滑落水痕', kind: 'range', min: 0.0, max: 1.0, step: 0.02 },
-];
-
 export const COSMOS_AURORA_PARAM_SCHEMA: ParamFieldSchema[] = [
   { key: 'curtainLayers', label: '光幕层数', kind: 'range', min: 1.0, max: 4.0, step: 0.2 },
   { key: 'foldScale', label: '褶皱起伏', kind: 'range', min: 0.4, max: 2.0, step: 0.05 },
@@ -398,9 +388,6 @@ export function getParamSchemaForPreset(preset: WallpaperPreset): ParamFieldSche
   }
   if (preset.engine === 'lumen') {
     return LUMEN_PARAM_SCHEMA;
-  }
-  if (preset.engine === 'rain') {
-    return RAIN_PARAM_SCHEMA;
   }
   if (preset.engine === 'cosmos') {
     return preset.cosmosMode === 'aurora'

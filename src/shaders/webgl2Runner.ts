@@ -1,4 +1,7 @@
-export function hexToRgbNorm(hex: string, fallback: [number, number, number] = [0.1, 0.2, 0.4]): [number, number, number] {
+export function hexToRgbNorm(
+  hex: string,
+  fallback: [number, number, number] = [0.1, 0.2, 0.4]
+): [number, number, number] {
   const clean = (hex || '').trim().replace('#', '');
   if (clean.length < 6) return fallback;
   const num = parseInt(clean.slice(0, 6), 16);
@@ -114,69 +117,4 @@ export function createWebGL2Quad(
       locCache.clear();
     },
   };
-}
-
-/**
- * Creates a power-of-two WebGL2 texture from a local HTMLImageElement so hardware mipmaps
- * (`textureLod`) work reliably for realistic frosted glass mist and crisp raindrop refraction.
- */
-export function uploadLocalImageTexture(
-  gl: WebGL2RenderingContext,
-  existingTex: WebGLTexture | null,
-  img: HTMLImageElement
-): { texture: WebGLTexture; aspect: number } {
-  const tex = existingTex ?? gl.createTexture();
-  if (!tex) throw new Error('无法创建背景纹理');
-
-  const maxDim = Math.min(2048, gl.getParameter(gl.MAX_TEXTURE_SIZE) || 2048);
-  const w = Math.max(1, img.naturalWidth || img.width || 1);
-  const h = Math.max(1, img.naturalHeight || img.height || 1);
-  const aspect = w / h;
-
-  // Draw onto an offscreen canvas with flipped Y (WebGL texture origin at bottom-left)
-  // and clamp to maxDim so mipmaps are always valid and lightweight.
-  const scale = Math.min(1, maxDim / Math.max(w, h));
-  const tw = Math.max(2, Math.round(w * scale));
-  const th = Math.max(2, Math.round(h * scale));
-  const tmp = document.createElement('canvas');
-  tmp.width = tw;
-  tmp.height = th;
-  const ctx = tmp.getContext('2d')!;
-  ctx.translate(0, th);
-  ctx.scale(1, -1);
-  ctx.drawImage(img, 0, 0, tw, th);
-
-  gl.bindTexture(gl.TEXTURE_2D, tex);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, tmp);
-  gl.generateMipmap(gl.TEXTURE_2D);
-  gl.bindTexture(gl.TEXTURE_2D, null);
-
-  tmp.width = tmp.height = 1;
-  return { texture: tex, aspect };
-}
-
-export function createPlaceholderTexture(gl: WebGL2RenderingContext): WebGLTexture {
-  const tex = gl.createTexture()!;
-  gl.bindTexture(gl.TEXTURE_2D, tex);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-  gl.texImage2D(
-    gl.TEXTURE_2D,
-    0,
-    gl.RGBA,
-    1,
-    1,
-    0,
-    gl.RGBA,
-    gl.UNSIGNED_BYTE,
-    new Uint8Array([9, 14, 24, 255])
-  );
-  gl.bindTexture(gl.TEXTURE_2D, null);
-  return tex;
 }

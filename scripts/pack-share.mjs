@@ -36,10 +36,12 @@ const REQUIRED_PATHS = [
   'src/utils/storage.ts',
   'src/utils/imagePalette.ts',
   'src/utils/macosWallpaper.ts',
+  'src/utils/thumbnails.ts',
+  'src/utils/popoverPosition.ts',
   'src/shaders/webgl2Runner.ts',
-  'src/shaders/rainShaders.ts',
   'src/shaders/cosmosShaders.ts',
   'src/components/NativeWebGL2View.tsx',
+  'src/components/PresetPreviewPopover.tsx',
   'src/components/ImagePalettePopover.tsx',
   'macos/WallpaperHelper.swift',
   'public/lumen/index.html',
@@ -49,10 +51,12 @@ const REQUIRED_PATHS = [
   'scripts/run-tests.mjs',
   'scripts/verify-serve.mjs',
   'scripts/resolve-ffmpeg.mjs',
+  'scripts/generate-thumbnails.mjs',
   'scripts/build-mac-helper.mjs',
   'scripts/macos-wallpaper.mjs',
   'scripts/pack-share.mjs',
   'tests/core.test.ts',
+  'tests/thumbnailsAndPopover.test.ts',
   'tests/macosWallpaper.test.ts',
 ];
 
@@ -228,10 +232,18 @@ function main() {
   const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
   const version = pkg.version || '2.0.0';
 
-  // 1. Validate required files exist
+  // 1. Validate required files exist + >= 132 offline thumbnails present
   const missing = REQUIRED_PATHS.filter((rel) => !fs.existsSync(path.join(ROOT, rel)));
   if (missing.length > 0) {
     console.error('Missing required files for share package:\n - ' + missing.join('\n - '));
+    process.exit(1);
+  }
+  const thumbDir = path.join(ROOT, 'public', 'thumbnails');
+  const thumbCount = fs.existsSync(thumbDir)
+    ? fs.readdirSync(thumbDir).filter((f) => f.endsWith('.webp')).length
+    : 0;
+  if (thumbCount < 132) {
+    console.error(`Expected at least 132 thumbnails in public/thumbnails/, found ${thumbCount}. Run npm run generate:thumbnails first.`);
     process.exit(1);
   }
 

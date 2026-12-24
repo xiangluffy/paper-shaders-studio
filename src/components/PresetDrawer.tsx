@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Check,
   Copy,
@@ -18,7 +18,13 @@ import {
   type EngineId,
   type WallpaperPreset,
 } from '../data/presets';
+import type { RectLike } from '../utils/popoverPosition';
 import type { FavoriteRecipe, WallpaperTuningState } from '../utils/storage';
+import { buildFallbackGradient, getPresetThumbnailUrl } from '../utils/thumbnails';
+import {
+  PresetPreviewPopover,
+  type PreviewPopoverItem,
+} from './PresetPreviewPopover';
 
 export type DrawerFilterTab = 'all' | 'favorites' | EngineId;
 
@@ -39,6 +45,55 @@ interface PresetDrawerProps {
   onImportFavorites: (rawJson: string) => { count: number; error?: string };
   onResetAllPresets: () => void;
   onClose: () => void;
+}
+
+const HOVER_OPEN_DELAY_MS = 120;
+
+function toRectLike(rect: DOMRect): RectLike {
+  return {
+    left: rect.left,
+    top: rect.top,
+    right: rect.right,
+    bottom: rect.bottom,
+    width: rect.width,
+    height: rect.height,
+  };
+}
+
+function ThumbnailImage({
+  src,
+  alt,
+  colorBack,
+  colors,
+}: {
+  src: string;
+  alt: string;
+  colorBack: string;
+  colors: string[];
+}) {
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    setFailed(false);
+  }, [src]);
+
+  return (
+    <div
+      className="relative aspect-video w-full overflow-hidden rounded-lg bg-[#090E18]"
+      style={{ background: buildFallbackGradient(colorBack, colors) }}
+    >
+      {!failed && (
+        <img
+          src={src}
+          alt={alt}
+          loading="lazy"
+          decoding="async"
+          onError={() => setFailed(true)}
+          className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
+        />
+      )}
+    </div>
+  );
 }
 
 export function PresetDrawer({
@@ -65,10 +120,40 @@ export function PresetDrawer({
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState('');
   const [feedback, setFeedback] = useState<string | null>(null);
+  const [previewItem, setPreviewItem] = useState<PreviewPopoverItem | null>(null);
 
+  const drawerRef = useRef<HTMLElement | null>(null);
   const activeItemRef = useRef<HTMLButtonElement | null>(null);
   const searchRef = useRef<HTMLInputElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const hoverTimerRef = useRef<number | null>(null);
+  const previewOpenRef = useRef(false);
+
+  previewOpenRef.current = Boolean(previewItem);
+
+  const clearPreview = useCallback(() => {
+    if (hoverTimerRef.current) {
+      window.clearTimeout(hoverTimerRef.current);
+      hoverTimerRef.current = null;
+    }
+    setPreviewItem(null);
+  }, []);
+
+  const schedulePreview = useCallback((nextItem: PreviewPopoverItem) => {
+    if (hoverTimerRef.current) {
+      window.clearTimeout(hoverTimerRef.current);
+      hoverTimerRef.current = null;
+    }
+    // Instant switch when popover is already open; 120ms debounce on initial open to prevent flicker
+    if (previewOpenRef.current) {
+      setPreviewItem(nextItem);
+    } else {
+      hoverTimerRef.current = window.setTimeout(() => {
+        hoverTimerRef.current = null;
+        setPreviewItem(nextItem);
+      }, HOVER_OPEN_DELAY_MS);
+    }
+  }, []);
 
   useEffect(() => {
     if (isOpen) {
@@ -77,12 +162,22 @@ export function PresetDrawer({
       setConfirmResetAll(false);
       setRenamingId(null);
       setFeedback(null);
+      clearPreview();
       const timer = window.setTimeout(() => {
         activeItemRef.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
       }, 40);
       return () => window.clearTimeout(timer);
     }
-  }, [isOpen, initialTab]);
+    clearPreview();
+  }, [isOpen, initialTab, clearPreview]);
+
+  useEffect(() => {
+    return () => {
+      if (hoverTimerRef.current) {
+        window.clearTimeout(hoverTimerRef.current);
+      }
+    };
+  }, []);
 
   // Auto-cancel two-step confirmation after 4s
   useEffect(() => {
@@ -92,12 +187,15 @@ export function PresetDrawer({
   }, [confirmResetAll]);
 
   const modifiedCount = Object.keys(presetStates).length;
+  const favoritedPresetIds = useMemo(
+    () => new Set(favorites.map((f) => f.presetId)),
+    [favorites]
+  );
 
   const filterTabs: Array<{ id: DrawerFilterTab; label: string; count: number }> = [
     { id: 'paper', label: 'Paper', count: ENGINE_META.paper.count },
     { id: 'lumen', label: 'LUMEN', count: ENGINE_META.lumen.count },
     { id: 'gradient', label: 'Gradient', count: ENGINE_META.gradient.count },
-    { id: 'rain', label: '雨夜', count: ENGINE_META.rain.count },
     { id: 'cosmos', label: '深空', count: ENGINE_META.cosmos.count },
     { id: 'favorites', label: '★ 收藏', count: favorites.length },
     { id: 'all', label: '全部', count: ALL_PRESETS.length },
@@ -158,18 +256,27 @@ export function PresetDrawer({
     setRenamingId(null);
   };
 
+  const getContainerRect = (): RectLike | null => {
+    const el = drawerRef.current;
+    return el ? toRectLike(el.getBoundingClientRect()) : null;
+  };
+
   return (
     <>
       <div
         aria-hidden="true"
-        onClick={onClose}
+        onClick={() => {
+          clearPreview();
+          onClose();
+        }}
         className="fixed inset-0 z-30 bg-transparent"
       />
 
       <section
+        ref={drawerRef}
         role="dialog"
         aria-label="预设快选抽屉"
-        className="studio-glass-drawer fixed bottom-[104px] left-1/2 z-40 flex max-h-[55vh] w-[min(760px,94vw)] -translate-x-1/2 flex-col overflow-hidden rounded-2xl text-slate-100"
+        className="studio-glass-drawer fixed bottom-[104px] left-1/2 z-40 flex max-h-[64vh] w-[min(780px,calc(100vw-32px))] -translate-x-1/2 flex-col overflow-hidden rounded-2xl text-slate-100"
       >
         {/* Top bar: tabs + search + reset-all + close */}
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.08] px-3.5 py-2.5">
@@ -182,7 +289,10 @@ export function PresetDrawer({
                   type="button"
                   role="tab"
                   aria-selected={selected}
-                  onClick={() => setFilterTab(tab.id)}
+                  onClick={() => {
+                    clearPreview();
+                    setFilterTab(tab.id);
+                  }}
                   className={`cursor-pointer whitespace-nowrap rounded-full px-2.5 py-1 text-[12px] font-medium transition-all duration-150 ${
                     selected
                       ? 'bg-[#3B82F6] text-white shadow-[0_2px_10px_rgba(59,130,246,0.4)]'
@@ -205,7 +315,10 @@ export function PresetDrawer({
                 ref={searchRef}
                 type="text"
                 value={query}
-                onChange={(e) => setQuery(e.target.value)}
+                onChange={(e) => {
+                  clearPreview();
+                  setQuery(e.target.value);
+                }}
                 placeholder="筛选材质或名称..."
                 aria-label="搜索预设"
                 className="w-36 rounded-full border border-white/10 bg-white/[0.05] py-1 pr-7 pl-8 text-[12px] text-slate-100 placeholder-slate-400/80 outline-none transition focus:w-44 focus:border-[#3B82F6]/60 focus:bg-white/[0.08]"
@@ -251,7 +364,10 @@ export function PresetDrawer({
 
             <button
               type="button"
-              onClick={onClose}
+              onClick={() => {
+                clearPreview();
+                onClose();
+              }}
               title="关闭抽屉 (Esc)"
               aria-label="关闭抽屉"
               className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-full text-slate-400 transition hover:bg-white/[0.08] hover:text-white"
@@ -311,8 +427,12 @@ export function PresetDrawer({
           </div>
         )}
 
-        {/* Content body */}
-        <div className="studio-scrollbar flex-1 overflow-y-auto px-3.5 py-3">
+        {/* Content body: 16:9 thumbnail grid */}
+        <div
+          onScroll={clearPreview}
+          onMouseLeave={clearPreview}
+          className="studio-scrollbar flex-1 overflow-y-auto px-3.5 py-3"
+        >
           {filterTab === 'favorites' ? (
             filteredFavorites.length === 0 ? (
               <div className="py-10 text-center text-[12.5px] text-slate-400">
@@ -321,108 +441,166 @@ export function PresetDrawer({
                   : `未找到匹配 “${query}” 的收藏`}
               </div>
             ) : (
-              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+              <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 md:grid-cols-4">
                 {filteredFavorites.map((fav) => {
                   const isActive =
                     activeViewMode === 'favorites' && fav.id === activeFavoriteId;
                   const base = PRESET_BY_ID[fav.presetId];
-                  const dots = fav.state.colors.slice(0, 5);
+                  const dots = fav.state.colors.slice(0, 4);
                   const isEditing = renamingId === fav.id;
+                  const thumbSrc = fav.thumbnailDataUrl || getPresetThumbnailUrl(fav.presetId);
+
+                  const handlePreviewAnchor = (el: HTMLElement) => {
+                    if (isEditing) return;
+                    schedulePreview({
+                      key: `fav:${fav.id}`,
+                      presetId: fav.presetId,
+                      title: fav.title,
+                      codeName: base?.codeName ?? fav.engine,
+                      engine: fav.engine,
+                      colorBack: fav.state.colorBack,
+                      colors: fav.state.colors,
+                      thumbnailUrl: thumbSrc,
+                      isActive,
+                      isFavorited: true,
+                      isModified: false,
+                      anchorRect: toRectLike(el.getBoundingClientRect()),
+                      containerRect: getContainerRect(),
+                    });
+                  };
 
                   return (
                     <div
                       key={fav.id}
-                      className={`flex items-center justify-between gap-2 rounded-xl border px-2.5 py-2 transition ${
+                      data-testid="favorite-card"
+                      onMouseEnter={(e) => handlePreviewAnchor(e.currentTarget)}
+                      onMouseLeave={clearPreview}
+                      className={`group relative flex flex-col rounded-xl border p-1.5 transition-all duration-150 ${
                         isActive
-                          ? 'border-[#3B82F6]/70 bg-[#3B82F6]/20 text-white shadow-[0_0_0_1px_rgba(59,130,246,0.28)]'
-                          : 'border-white/[0.08] bg-white/[0.03] text-slate-200 hover:border-white/15 hover:bg-white/[0.07]'
+                          ? 'border-[#3B82F6]/80 bg-[#3B82F6]/[0.16] text-white shadow-[0_0_0_1px_rgba(59,130,246,0.35),0_4px_18px_rgba(59,130,246,0.22)]'
+                          : 'border-white/[0.08] bg-white/[0.03] text-slate-200 hover:border-white/20 hover:bg-white/[0.07]'
                       }`}
                     >
                       {isEditing ? (
-                        <div className="flex flex-1 items-center gap-1.5">
-                          <input
-                            type="text"
-                            autoFocus
-                            value={renameDraft}
-                            onChange={(e) => setRenameDraft(e.target.value)}
-                            onKeyDown={(e) => {
-                              e.stopPropagation();
-                              if (e.key === 'Enter') commitRename(fav.id);
-                              if (e.key === 'Escape') setRenamingId(null);
-                            }}
-                            aria-label="重命名收藏"
-                            className="flex-1 rounded-md border border-[#3B82F6]/60 bg-[#0B1220] px-2 py-0.5 text-[12px] text-white outline-none"
+                        <div className="flex flex-col gap-1.5 p-1">
+                          <ThumbnailImage
+                            src={thumbSrc}
+                            alt={fav.title}
+                            colorBack={fav.state.colorBack}
+                            colors={fav.state.colors}
                           />
-                          <button
-                            type="button"
-                            onClick={() => commitRename(fav.id)}
-                            aria-label="确认重命名"
-                            className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-full bg-[#3B82F6] text-white"
-                          >
-                            <Check className="h-3 w-3" />
-                          </button>
+                          <div className="flex items-center gap-1">
+                            <input
+                              type="text"
+                              autoFocus
+                              value={renameDraft}
+                              onChange={(e) => setRenameDraft(e.target.value)}
+                              onKeyDown={(e) => {
+                                e.stopPropagation();
+                                if (e.key === 'Enter') commitRename(fav.id);
+                                if (e.key === 'Escape') setRenamingId(null);
+                              }}
+                              aria-label="重命名收藏"
+                              className="min-w-0 flex-1 rounded-md border border-[#3B82F6]/60 bg-[#0B1220] px-2 py-0.5 text-[11.5px] text-white outline-none"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => commitRename(fav.id)}
+                              aria-label="确认重命名"
+                              className="flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-full bg-[#3B82F6] text-white"
+                            >
+                              <Check className="h-3 w-3" />
+                            </button>
+                          </div>
                         </div>
                       ) : (
-                        <button
-                          ref={isActive ? activeItemRef : undefined}
-                          type="button"
-                          onClick={() => onSelectFavorite(fav.id)}
-                          className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 text-left"
-                        >
-                          <span className="flex shrink-0 items-center -space-x-1">
-                            {dots.map((hex, i) => (
-                              <span
-                                key={`${hex}-${i}`}
-                                className="h-2.5 w-2.5 rounded-full ring-1 ring-[#090E18]/80"
-                                style={{ backgroundColor: hex }}
-                              />
-                            ))}
-                          </span>
-                          <div className="min-w-0">
-                            <div className="flex items-center gap-1 truncate text-[12px] font-medium">
-                              <Star className="h-3 w-3 shrink-0 fill-amber-400 text-amber-300" />
-                              <span className="truncate">{fav.title}</span>
-                            </div>
-                            <div className="font-mono-num truncate text-[10.5px] text-slate-400">
-                              {base?.codeName ?? fav.engine} · {fav.state.colorCount}色 · {fav.state.speed.toFixed(1)}x
-                            </div>
-                          </div>
-                        </button>
-                      )}
-
-                      {!isEditing && (
-                        <div className="flex shrink-0 items-center gap-0.5">
+                        <>
                           <button
+                            ref={isActive ? activeItemRef : undefined}
                             type="button"
+                            onFocus={(e) => handlePreviewAnchor(e.currentTarget)}
+                            onBlur={clearPreview}
                             onClick={() => {
-                              setRenamingId(fav.id);
-                              setRenameDraft(fav.title);
+                              clearPreview();
+                              onSelectFavorite(fav.id);
                             }}
-                            title="重命名"
-                            aria-label="重命名收藏"
-                            className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-full text-slate-400 transition hover:bg-white/10 hover:text-white"
+                            className="flex w-full cursor-pointer flex-col text-left outline-none"
                           >
-                            <Pencil className="h-3 w-3" />
+                            <div className="relative">
+                              <ThumbnailImage
+                                src={thumbSrc}
+                                alt={fav.title}
+                                colorBack={fav.state.colorBack}
+                                colors={fav.state.colors}
+                              />
+                              <span
+                                title="已收藏配方"
+                                className="absolute top-1.5 left-1.5 flex h-5 w-5 items-center justify-center rounded-full bg-[#090E18]/75 backdrop-blur-sm"
+                              >
+                                <Star className="h-2.5 w-2.5 fill-amber-400 text-amber-300" />
+                              </span>
+                            </div>
+
+                            <div className="mt-1.5 flex items-center gap-1.5 px-0.5">
+                              <span className="flex shrink-0 items-center -space-x-1">
+                                {dots.map((hex, i) => (
+                                  <span
+                                    key={`${hex}-${i}`}
+                                    className="h-2 w-2 rounded-full ring-1 ring-[#090E18]/85"
+                                    style={{ backgroundColor: hex }}
+                                  />
+                                ))}
+                              </span>
+                              <span className="truncate text-[11.5px] font-medium leading-tight">
+                                {fav.title}
+                              </span>
+                            </div>
                           </button>
-                          <button
-                            type="button"
-                            onClick={() => onDuplicateFavorite(fav.id)}
-                            title="复制配方"
-                            aria-label="复制收藏"
-                            className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-full text-slate-400 transition hover:bg-white/10 hover:text-white"
-                          >
-                            <Copy className="h-3 w-3" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => onDeleteFavorite(fav.id)}
-                            title="删除收藏"
-                            aria-label="删除收藏"
-                            className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-full text-slate-400 transition hover:bg-rose-500/20 hover:text-rose-300"
-                          >
-                            <Trash2 className="h-3 w-3" />
-                          </button>
-                        </div>
+
+                          {/* Subtle hover action pills in top-right corner */}
+                          <div className="absolute top-2.5 right-2.5 flex items-center gap-0.5 rounded-full border border-white/15 bg-[#090E18]/80 p-0.5 opacity-0 backdrop-blur-md transition-opacity group-hover:opacity-100 focus-within:opacity-100">
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                clearPreview();
+                                setRenamingId(fav.id);
+                                setRenameDraft(fav.title);
+                              }}
+                              title="重命名"
+                              aria-label="重命名收藏"
+                              className="flex h-5 w-5 cursor-pointer items-center justify-center rounded-full text-slate-300 transition hover:bg-white/15 hover:text-white"
+                            >
+                              <Pencil className="h-2.5 w-2.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                clearPreview();
+                                onDuplicateFavorite(fav.id);
+                              }}
+                              title="复制配方"
+                              aria-label="复制收藏"
+                              className="flex h-5 w-5 cursor-pointer items-center justify-center rounded-full text-slate-300 transition hover:bg-white/15 hover:text-white"
+                            >
+                              <Copy className="h-2.5 w-2.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                clearPreview();
+                                onDeleteFavorite(fav.id);
+                              }}
+                              title="删除收藏"
+                              aria-label="删除收藏"
+                              className="flex h-5 w-5 cursor-pointer items-center justify-center rounded-full text-slate-300 transition hover:bg-rose-500/30 hover:text-rose-200"
+                            >
+                              <Trash2 className="h-2.5 w-2.5" />
+                            </button>
+                          </div>
+                        </>
                       )}
                     </div>
                   );
@@ -434,10 +612,10 @@ export function PresetDrawer({
               未找到匹配 “{query}” 的壁纸预设
             </div>
           ) : (
-            <div className="space-y-3.5">
+            <div className="space-y-4">
               {groupedPresets.map(({ group, items }) => (
                 <div key={group}>
-                  <div className="mb-1.5 flex items-center justify-between px-0.5">
+                  <div className="mb-2 flex items-center justify-between px-0.5">
                     <span className="text-[11px] font-medium tracking-wide text-slate-400">
                       {group}
                     </span>
@@ -446,42 +624,102 @@ export function PresetDrawer({
                     </span>
                   </div>
 
-                  <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3">
+                  <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 md:grid-cols-4">
                     {items.map(({ preset, globalIndex }) => {
                       const isActive =
                         activeViewMode === 'preset' && preset.id === activePresetId;
                       const saved = presetStates[preset.id];
-                      const dots = (saved?.colors ?? preset.colors).slice(0, 4);
+                      const isFavorited = favoritedPresetIds.has(preset.id);
+                      const displayColors = saved?.colors ?? preset.colors;
+                      const displayBack = saved?.colorBack ?? preset.colorBack;
+                      const dots = displayColors.slice(0, 4);
+                      const thumbUrl = getPresetThumbnailUrl(preset.id);
+
+                      const triggerPreview = (el: HTMLElement) => {
+                        schedulePreview({
+                          key: `preset:${preset.id}`,
+                          presetId: preset.id,
+                          title: preset.label,
+                          codeName: preset.codeName,
+                          engine: preset.engine,
+                          colorBack: displayBack,
+                          colors: displayColors,
+                          thumbnailUrl: thumbUrl,
+                          isActive,
+                          isFavorited,
+                          isModified: Boolean(saved),
+                          anchorRect: toRectLike(el.getBoundingClientRect()),
+                          containerRect: getContainerRect(),
+                        });
+                      };
+
                       return (
                         <button
                           key={preset.id}
                           ref={isActive ? activeItemRef : undefined}
                           type="button"
-                          onClick={() => onSelectPresetIndex(globalIndex)}
-                          className={`group flex cursor-pointer items-center gap-2 rounded-xl border px-2.5 py-2 text-left transition-all duration-150 ${
+                          data-testid="preset-card"
+                          data-preset-id={preset.id}
+                          onMouseEnter={(e) => triggerPreview(e.currentTarget)}
+                          onMouseLeave={clearPreview}
+                          onFocus={(e) => triggerPreview(e.currentTarget)}
+                          onBlur={clearPreview}
+                          onClick={() => {
+                            clearPreview();
+                            onSelectPresetIndex(globalIndex);
+                          }}
+                          className={`group flex cursor-pointer flex-col rounded-xl border p-1.5 text-left transition-all duration-150 outline-none ${
                             isActive
-                              ? 'border-[#3B82F6]/70 bg-[#3B82F6]/20 text-white shadow-[0_0_0_1px_rgba(59,130,246,0.28)]'
-                              : 'border-white/[0.07] bg-white/[0.03] text-slate-200 hover:border-white/15 hover:bg-white/[0.07] hover:text-white'
+                              ? 'border-[#3B82F6]/85 bg-[#3B82F6]/[0.16] text-white shadow-[0_0_0_1px_rgba(59,130,246,0.35),0_4px_18px_rgba(59,130,246,0.22)]'
+                              : 'border-white/[0.08] bg-white/[0.03] text-slate-200 hover:border-white/20 hover:bg-white/[0.07] hover:text-white focus-visible:border-[#60A5FA]/80'
                           }`}
                         >
-                          <span className="flex shrink-0 items-center -space-x-1">
-                            {dots.map((hex, i) => (
-                              <span
-                                key={`${hex}-${i}`}
-                                className="h-2.5 w-2.5 rounded-full ring-1 ring-[#090E18]/80"
-                                style={{ backgroundColor: hex }}
-                              />
-                            ))}
-                          </span>
-                          <span className="truncate text-[12px] font-medium leading-tight">
-                            {preset.label}
-                          </span>
-                          {saved && (
-                            <span
-                              title="已记忆自定义调试"
-                              className="ml-auto h-1.5 w-1.5 shrink-0 rounded-full bg-[#60A5FA]"
+                          <div className="relative">
+                            <ThumbnailImage
+                              src={thumbUrl}
+                              alt={`${preset.codeName} · ${preset.label}`}
+                              colorBack={displayBack}
+                              colors={displayColors}
                             />
-                          )}
+
+                            {/* Minimal top-right micro badges */}
+                            {(isFavorited || saved) && (
+                              <div className="absolute top-1.5 right-1.5 flex items-center gap-1">
+                                {isFavorited && (
+                                  <span
+                                    title="已有收藏配方"
+                                    className="flex h-4 w-4 items-center justify-center rounded-full bg-[#090E18]/75 backdrop-blur-sm"
+                                  >
+                                    <Star className="h-2.5 w-2.5 fill-amber-400 text-amber-300" />
+                                  </span>
+                                )}
+                                {saved && (
+                                  <span
+                                    title="已记忆自定义调试"
+                                    className="flex items-center gap-1 rounded-full bg-[#090E18]/75 px-1.5 py-0.5 text-[9.5px] font-medium text-[#7CB0FF] backdrop-blur-sm"
+                                  >
+                                    <span className="h-1.5 w-1.5 rounded-full bg-[#60A5FA]" />
+                                    已调
+                                  </span>
+                                )}
+                              </div>
+                            )}
+                          </div>
+
+                          <div className="mt-1.5 flex items-center gap-1.5 px-0.5">
+                            <span className="flex shrink-0 items-center -space-x-1">
+                              {dots.map((hex, i) => (
+                                <span
+                                  key={`${hex}-${i}`}
+                                  className="h-2 w-2 rounded-full ring-1 ring-[#090E18]/85"
+                                  style={{ backgroundColor: hex }}
+                                />
+                              ))}
+                            </span>
+                            <span className="truncate text-[11.5px] font-medium leading-tight">
+                              {preset.label}
+                            </span>
+                          </div>
                         </button>
                       );
                     })}
@@ -500,9 +738,12 @@ export function PresetDrawer({
                 ? `共 ${totalMatches} 条收藏`
                 : `共 ${totalMatches} 套预设 · 已调参 ${modifiedCount} 套`)}
           </span>
-          <span>点击即时预览 · Esc 或点击空白收起</span>
+          <span>悬停查看大图 · 点击切换 · Esc 收起</span>
         </div>
       </section>
+
+      {/* Portal hover large preview popover */}
+      <PresetPreviewPopover item={previewItem} />
     </>
   );
 }

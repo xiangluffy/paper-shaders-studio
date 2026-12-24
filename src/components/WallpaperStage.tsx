@@ -45,7 +45,6 @@ import {
   type LumenPreset,
   type PaperComponentName,
   type PaperPreset,
-  type RainPreset,
   type WallpaperPreset,
 } from '../data/presets';
 import {
@@ -88,7 +87,6 @@ interface WallpaperStageProps {
   isPageVisible: boolean;
   lumenNativeUI: boolean;
   lumenExportInteractive: boolean;
-  rainBackgroundUrl?: string | null;
 }
 
 interface LumenStudioAPI {
@@ -447,7 +445,6 @@ export const WallpaperStage = forwardRef<WallpaperStageHandle, WallpaperStagePro
       isPageVisible,
       lumenNativeUI,
       lumenExportInteractive,
-      rainBackgroundUrl,
     },
     ref
   ) {
@@ -488,7 +485,7 @@ export const WallpaperStage = forwardRef<WallpaperStageHandle, WallpaperStagePro
         const ready =
           preset.engine === 'lumen'
             ? getLumenAPI()?.isReady()
-            : preset.engine === 'rain' || preset.engine === 'cosmos'
+            : preset.engine === 'cosmos'
               ? Boolean(nativeCtrlRef.current?.isReady())
               : preset.engine === 'gradient'
                 ? Boolean(gradientState.current)
@@ -574,14 +571,14 @@ export const WallpaperStage = forwardRef<WallpaperStageHandle, WallpaperStagePro
               return null;
             }
           }
-          if (preset.engine === 'rain' || preset.engine === 'cosmos') {
+          if (preset.engine === 'cosmos') {
             return nativeCtrlRef.current?.canvas ?? stageRef.current?.querySelector('canvas') ?? null;
           }
           return stageRef.current?.querySelector('canvas') ?? null;
         },
         isReady() {
           if (preset.engine === 'lumen') return Boolean(getLumenAPI()?.isReady());
-          if (preset.engine === 'rain' || preset.engine === 'cosmos') {
+          if (preset.engine === 'cosmos') {
             return Boolean(nativeCtrlRef.current?.isReady());
           }
           if (preset.engine === 'gradient') {
@@ -602,7 +599,7 @@ export const WallpaperStage = forwardRef<WallpaperStageHandle, WallpaperStagePro
         },
         currentTime() {
           if (preset.engine === 'lumen') return getLumenAPI()?.currentPhase() ?? 0;
-          if (preset.engine === 'rain' || preset.engine === 'cosmos') {
+          if (preset.engine === 'cosmos') {
             return nativeCtrlRef.current?.currentPhase() ?? 0;
           }
           const el = stageRef.current?.querySelector('[data-paper-shader]') as
@@ -615,7 +612,7 @@ export const WallpaperStage = forwardRef<WallpaperStageHandle, WallpaperStagePro
             getLumenAPI()?.renderAt(phase);
             return;
           }
-          if (preset.engine === 'rain' || preset.engine === 'cosmos') {
+          if (preset.engine === 'cosmos') {
             nativeCtrlRef.current?.renderAt(phase);
             return;
           }
@@ -737,17 +734,16 @@ export const WallpaperStage = forwardRef<WallpaperStageHandle, WallpaperStagePro
             />
           )}
 
-          {(preset.engine === 'rain' || preset.engine === 'cosmos') && (
+          {preset.engine === 'cosmos' && (
             <NativeWebGL2View
-              key={preset.engine}
-              preset={preset as RainPreset | CosmosPreset}
+              key="cosmos"
+              preset={preset as CosmosPreset}
               colors={colors}
               colorBack={colorBack}
               speed={speed}
               customParams={customParams}
               isPlaying={effectivePlaying}
               exportSize={exportSize}
-              rainBackgroundUrl={preset.engine === 'rain' ? rainBackgroundUrl : null}
               onControllerReady={onNativeReady}
             />
           )}

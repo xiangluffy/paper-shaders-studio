@@ -26,6 +26,13 @@ export interface FavoriteRecipe {
   createdAt: number;
   updatedAt: number;
   state: WallpaperTuningState;
+  thumbnailDataUrl?: string;
+}
+
+function sanitizeThumbnailDataUrl(raw: unknown): string | undefined {
+  if (typeof raw !== 'string') return undefined;
+  if (raw.length > 80_000) return undefined;
+  return /^data:image\/(webp|jpeg|png);base64,[A-Za-z0-9+/=]+$/.test(raw) ? raw : undefined;
 }
 
 export interface StudioSessionState {
@@ -89,12 +96,6 @@ export function getDefaultTuningState(preset: WallpaperPreset): WallpaperTuningS
     }
     if (typeof preset.lumenParams.loop === 'number') {
       params.loop = preset.lumenParams.loop;
-    }
-  } else if (preset.engine === 'rain') {
-    for (const field of schema) {
-      if (field.key in preset.rainParams) {
-        params[field.key] = (preset.rainParams as Record<string, unknown>)[field.key];
-      }
     }
   } else if (preset.engine === 'cosmos') {
     for (const field of schema) {
@@ -288,6 +289,7 @@ export function loadStudioStorage(storage?: StorageLike | null): StudioStorageV2
             : createFavoriteId();
         seen.add(id);
         const now = Date.now();
+        const thumbnailDataUrl = sanitizeThumbnailDataUrl(rec.thumbnailDataUrl);
         favorites.push({
           id,
           presetId,
@@ -299,6 +301,7 @@ export function loadStudioStorage(storage?: StorageLike | null): StudioStorageV2
           createdAt: typeof rec.createdAt === 'number' ? rec.createdAt : now,
           updatedAt: typeof rec.updatedAt === 'number' ? rec.updatedAt : now,
           state: sanitizeTuningState(preset, rec.state),
+          ...(thumbnailDataUrl ? { thumbnailDataUrl } : {}),
         });
       }
     }
@@ -343,7 +346,16 @@ export function saveStudioStorage(
   try {
     store.setItem(STORAGE_KEY, JSON.stringify(data));
   } catch {
-    // Ignore quota / private mode write failures
+    // Quota fallback: strip optional favorite snapshot thumbnails and retry so recipes are never lost
+    try {
+      const compact: StudioStorageV2 = {
+        ...data,
+        favorites: data.favorites.map(({ thumbnailDataUrl: _drop, ...rest }) => rest),
+      };
+      store.setItem(STORAGE_KEY, JSON.stringify(compact));
+    } catch {
+      // Ignore private mode / hard storage quota failures
+    }
   }
 }
 
@@ -379,7 +391,7 @@ export function resetPresetTuning(
   return { ...data, presetStates: nextStates };
 }
 
-/** Restores all 126 presets to factory defaults while preserving all favorites intact. */
+/** Restores all presets to factory defaults while preserving all favorites intact. */
 export function resetAllPresetsTuning(data: StudioStorageV2): StudioStorageV2 {
   return {
     ...data,
@@ -392,7 +404,8 @@ export function addFavoriteRecipe(
   data: StudioStorageV2,
   preset: WallpaperPreset,
   state: WallpaperTuningState,
-  customTitle?: string
+  customTitle?: string,
+  thumbnailDataUrl?: string
 ): { data: StudioStorageV2; created: FavoriteRecipe } {
   const now = Date.now();
   const sameCount = data.favorites.filter((f) => f.presetId === preset.id).length;
@@ -400,6 +413,7 @@ export function addFavoriteRecipe(
   const title =
     customTitle?.trim() ||
     (sameCount === 0 ? baseTitle : `${baseTitle} #${sameCount + 1}`);
+  const cleanThumb = sanitizeThumbnailDataUrl(thumbnailDataUrl);
   const created: FavoriteRecipe = {
     id: createFavoriteId(),
     presetId: preset.id,
@@ -408,6 +422,7 @@ export function addFavoriteRecipe(
     createdAt: now,
     updatedAt: now,
     state: cloneTuningState(state),
+    ...(cleanThumb ? { thumbnailDataUrl: cleanThumb } : {}),
   };
   return {
     created,
@@ -529,7 +544,8 @@ export function toggleFavoriteRecipe(
   data: StudioStorageV2,
   preset: WallpaperPreset,
   state: WallpaperTuningState,
-  activeFavoriteId?: string | null
+  activeFavoriteId?: string | null,
+  thumbnailDataUrl?: string
 ): {
   action: 'added' | 'removed';
   recipe: FavoriteRecipe;
@@ -555,7 +571,13 @@ export function toggleFavoriteRecipe(
     };
   }
 
-  const { data: nextData, created } = addFavoriteRecipe(data, preset, state);
+  const { data: nextData, created } = addFavoriteRecipe(
+    data,
+    preset,
+    state,
+    undefined,
+    thumbnailDataUrl
+  );
   return {
     action: 'added',
     recipe: created,
@@ -603,6 +625,7 @@ export function importFavoritesJson(
     let id = typeof rec.id === 'string' && rec.id.trim() ? rec.id.trim() : createFavoriteId();
     if (existingIds.has(id)) id = createFavoriteId();
     existingIds.add(id);
+    const thumbnailDataUrl = sanitizeThumbnailDataUrl(rec.thumbnailDataUrl);
     imported.push({
       id,
       presetId,
@@ -614,6 +637,7 @@ export function importFavoritesJson(
       createdAt: typeof rec.createdAt === 'number' ? rec.createdAt : now,
       updatedAt: now,
       state: sanitizeTuningState(preset, rec.state),
+      ...(thumbnailDataUrl ? { thumbnailDataUrl } : {}),
     });
   }
 

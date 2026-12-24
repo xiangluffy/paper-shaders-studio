@@ -24,7 +24,7 @@ import {
   wavesPresets,
 } from '@paper-design/shaders-react';
 
-export type EngineId = 'paper' | 'lumen' | 'gradient' | 'rain' | 'cosmos';
+export type EngineId = 'paper' | 'lumen' | 'gradient' | 'cosmos';
 
 export type PaperComponentName =
   | 'MeshGradient'
@@ -123,22 +123,6 @@ export interface GradientPreset extends BasePreset {
   };
 }
 
-export interface RainPreset extends BasePreset {
-  engine: 'rain';
-  rainParams: {
-    rainAmount: number;
-    dropScale: number;
-    fogBlur: number;
-    refraction: number;
-    bokehIntensity: number;
-    windAngle: number;
-    trails: number;
-    stormPulse?: number;
-    chromaShift?: number;
-    seed: number;
-  };
-}
-
 export interface CosmosPreset extends BasePreset {
   engine: 'cosmos';
   cosmosMode: 'aurora' | 'starfield' | 'nebula' | 'singularity';
@@ -149,7 +133,6 @@ export type WallpaperPreset =
   | PaperPreset
   | LumenPreset
   | GradientPreset
-  | RainPreset
   | CosmosPreset;
 
 /** Exact upstream shader color slot upper bounds (never fabricated). */
@@ -1364,148 +1347,6 @@ export const GRADIENT_PRESETS: GradientPreset[] = [
   },
 ];
 
-// 6 Rainy Night Glass Window Presets (WebGL2 optical raindrop refraction + bokeh + optional user photo)
-export const RAIN_PRESETS: RainPreset[] = [
-  {
-    id: 'rain-tokyo-neon',
-    engine: 'rain',
-    group: '雨夜玻璃窗 · Rain',
-    codeName: 'Rain',
-    label: '东京雨夜霓虹',
-    colorBack: '#060914',
-    colors: ['#00E5FF', '#FF2E93', '#FFB020', '#3B82F6', '#7C3AED'],
-    colorCapability: { min: 2, max: 5, defaultCount: 5 },
-    defaultSpeed: 0.8,
-    rainParams: {
-      rainAmount: 0.95,
-      dropScale: 1.05,
-      fogBlur: 0.62,
-      refraction: 1.25,
-      bokehIntensity: 1.22,
-      windAngle: -0.04,
-      trails: 0.85,
-      stormPulse: 0,
-      chromaShift: 0.35,
-      seed: 1.7,
-    },
-  },
-  {
-    id: 'rain-midnight-quiet',
-    engine: 'rain',
-    group: '雨夜玻璃窗 · Rain',
-    codeName: 'Rain',
-    label: '深夜静谧雨窗',
-    colorBack: '#050912',
-    colors: ['#3B82F6', '#60A5FA', '#94A3B8', '#1E3A8A'],
-    colorCapability: { min: 2, max: 5, defaultCount: 4 },
-    defaultSpeed: 0.7,
-    rainParams: {
-      rainAmount: 0.68,
-      dropScale: 0.92,
-      fogBlur: 0.72,
-      refraction: 1.05,
-      bokehIntensity: 0.78,
-      windAngle: 0.0,
-      trails: 0.75,
-      stormPulse: 0,
-      chromaShift: 0.08,
-      seed: 4.3,
-    },
-  },
-  {
-    id: 'rain-warm-cafe',
-    engine: 'rain',
-    group: '雨夜玻璃窗 · Rain',
-    codeName: 'Rain',
-    label: '暖冬咖啡馆窗',
-    colorBack: '#100A07',
-    colors: ['#F59E0B', '#FB923C', '#FDE68A', '#92400E'],
-    colorCapability: { min: 2, max: 5, defaultCount: 4 },
-    defaultSpeed: 0.6,
-    rainParams: {
-      rainAmount: 0.62,
-      dropScale: 1.32,
-      fogBlur: 0.82,
-      refraction: 1.18,
-      bokehIntensity: 1.12,
-      windAngle: 0.02,
-      trails: 0.88,
-      stormPulse: 0,
-      chromaShift: 0.05,
-      seed: 7.9,
-    },
-  },
-  {
-    id: 'rain-cyber-downpour',
-    engine: 'rain',
-    group: '雨夜玻璃窗 · Rain',
-    codeName: 'Rain',
-    label: '赛博霓虹骤雨',
-    colorBack: '#050412',
-    colors: ['#22D3EE', '#E879F9', '#F43F5E', '#6366F1'],
-    colorCapability: { min: 2, max: 5, defaultCount: 4 },
-    defaultSpeed: 1.1,
-    rainParams: {
-      rainAmount: 1.28,
-      dropScale: 0.88,
-      fogBlur: 0.48,
-      refraction: 1.55,
-      bokehIntensity: 1.38,
-      windAngle: -0.22,
-      trails: 0.92,
-      stormPulse: 0,
-      chromaShift: 0.85,
-      seed: 12.4,
-    },
-  },
-  {
-    id: 'rain-forest-mist',
-    engine: 'rain',
-    group: '雨夜玻璃窗 · Rain',
-    codeName: 'Rain',
-    label: '森林薄雾细雨',
-    colorBack: '#050E0C',
-    colors: ['#34D399', '#2DD4BF', '#93C5FD', '#0F766E'],
-    colorCapability: { min: 2, max: 5, defaultCount: 4 },
-    defaultSpeed: 0.65,
-    rainParams: {
-      rainAmount: 0.56,
-      dropScale: 0.84,
-      fogBlur: 0.86,
-      refraction: 0.95,
-      bokehIntensity: 0.68,
-      windAngle: 0.04,
-      trails: 0.65,
-      stormPulse: 0,
-      chromaShift: 0.0,
-      seed: 19.1,
-    },
-  },
-  {
-    id: 'rain-storm-thunder',
-    engine: 'rain',
-    group: '雨夜玻璃窗 · Rain',
-    codeName: 'Rain',
-    label: '风暴夜雨远雷',
-    colorBack: '#04080F',
-    colors: ['#38BDF8', '#94A3B8', '#CBD5E1', '#1E40AF'],
-    colorCapability: { min: 2, max: 5, defaultCount: 4 },
-    defaultSpeed: 1.2,
-    rainParams: {
-      rainAmount: 1.36,
-      dropScale: 0.96,
-      fogBlur: 0.54,
-      refraction: 1.38,
-      bokehIntensity: 0.62,
-      windAngle: -0.26,
-      trails: 0.95,
-      stormPulse: 1.0,
-      chromaShift: 0.15,
-      seed: 25.8,
-    },
-  },
-];
-
 // 6 OLED Deep Space & Volumetric Aurora Presets (3 Aurora + 2 Deep Space/Nebula + 1 Singularity)
 export const COSMOS_PRESETS: CosmosPreset[] = [
   {
@@ -1640,7 +1481,6 @@ export const ALL_PRESETS: WallpaperPreset[] = [
   ...PAPER_PRESETS,
   ...LUMEN_PRESETS,
   ...GRADIENT_PRESETS,
-  ...RAIN_PRESETS,
   ...COSMOS_PRESETS,
 ];
 
@@ -1660,19 +1500,10 @@ export const ENGINE_META: Record<EngineId, { label: string; count: number; first
     count: GRADIENT_PRESETS.length,
     firstIndex: PAPER_PRESETS.length + LUMEN_PRESETS.length,
   },
-  rain: {
-    label: '雨夜',
-    count: RAIN_PRESETS.length,
-    firstIndex: PAPER_PRESETS.length + LUMEN_PRESETS.length + GRADIENT_PRESETS.length,
-  },
   cosmos: {
     label: '深空',
     count: COSMOS_PRESETS.length,
-    firstIndex:
-      PAPER_PRESETS.length +
-      LUMEN_PRESETS.length +
-      GRADIENT_PRESETS.length +
-      RAIN_PRESETS.length,
+    firstIndex: PAPER_PRESETS.length + LUMEN_PRESETS.length + GRADIENT_PRESETS.length,
   },
 };
 
