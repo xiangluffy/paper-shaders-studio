@@ -2,7 +2,7 @@
 
 Branch: `feat/desktop-helper-v1`
 Base: `755a27f8e2cbbb7793e92d22c2f9b417cdf3ab3c`
-Final commit: `0301b628d792d994b754b7ddf451582256e2005b`
+Implementation commit: `0301b628d792d994b754b7ddf451582256e2005b`; evidence update commit follows on the same branch.
 
 ## Shared protocol and browser client
 
