@@ -1,7 +1,7 @@
 # FocusLab Helper Phase 2 acceptance record
 
 Branch `feat/desktop-helper-v1`; base `755a27f8e2cbbb7793e92d22c2f9b417cdf3ab3c`.
-Integrated implementation `b0af2fc670f94e88b4a001e07d03df18c1947af8`; Windows safety changes `0e60e2d93847efdd74be209ac0b3fc6d73d4edd5`; Windows-only preparation `6944eed66bef32de0ef9a256affd7c7cc96db85f`.
+Integrated implementation `4dbea2ee384901c48b71cb04e6bce2cfe61a24d7`; Windows source `0e60e2d93847efdd74be209ac0b3fc6d73d4edd5`.
 
 **Acceptance remains in progress.** Window 1 ended with the original desktop restored. Final dynamic playback, menu revoke-all and final dual-package browser downloads still require the next agreed GUI window; CI does not replace them.
 
@@ -63,13 +63,15 @@ Final outer [artifact17801826259](https://github.com/xiangluffy/paper-shaders-st
 | status-fixture.json | 324 |
 | web.config | 481 |
 
+Downloaded outer-container SHA is `df94ef6b5de4a1c4640fbac70adc1d2117bdc5d41590cb8262f80f0c14146a2b`; archive integrity check and actual inner extraction passed. The extracted status fixture also passed the current real TypeScript client locally.
+
 Package is **self-contained x64**, not the earlier sub-2MB framework-dependent claim. Runtimeconfig includes .NETCore/WindowsDesktop/ASP.NET10.0.16 and requires no external shared framework. Including these runtimes avoids any SDK/ASP.NET installation on XZ-PC at the cost of about84MB ZIP. It is unsigned. Windows visible desktop/Explorer/Win+D/150%DPI/RTX decode and Chrome/Edge LNA remain Ace Phase3.
 
 ## Ace: no SDK or Git
 
 1. Open final successful Actions run above, download Artifacts → `FocusLab-Wallpaper-Helper-Windows-x64`. Extract outer GitHub ZIP, then inner same-stem ZIP. Check inner hash using `Get-FileHash` against its `.sha256` file.
 2. Double-click `FocusLabHelper.exe`; if SmartScreen appears, More info → Run anyway only after checking source. Test package is unsigned. Tray has manual controls, revoke-all and exit. `./FocusLabHelper.exe --register-wake` registers pure wake; `--unregister-wake` removes only this installation's URI; `--revoke` removes DPAPI pairings.
-3. Download/extract source ZIP: `https://github.com/xiangluffy/paper-shaders-studio/archive/6944eed66bef32de0ef9a256affd7c7cc96db85f.zip`. Use existing Node:
+3. Download/extract source ZIP: `https://github.com/xiangluffy/paper-shaders-studio/archive/4dbea2ee384901c48b71cb04e6bce2cfe61a24d7.zip`. Use existing Node:
 
 ```powershell
 npm ci
