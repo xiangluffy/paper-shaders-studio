@@ -1,5 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+
+test('custom loop duration keeps 3–60 seconds and exact frame count while auto remains available', () => {
+  const input = { engine: 'paper' as const, speed: 1 };
+  assert.equal(computeLoopCycleDuration({ ...input, customDurationSec: 1 }).cycleSec, 3);
+  assert.equal(computeLoopCycleDuration({ ...input, customDurationSec: 90 }).cycleSec, 60);
+  assert.equal(computeLoopCycleDuration({ ...input, customDurationSec: 7 }).totalFrames, 210);
+  assert.equal(computeLoopCycleDuration({ ...input, customDurationSec: null }).cycleSec, 12);
+});
 import * as Paper from '@paper-design/shaders-react';
 import {
   ALL_PRESETS,

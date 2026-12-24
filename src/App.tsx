@@ -119,6 +119,7 @@ export default function App() {
   }, [activeTuning, defaultTuning]);
 
   const [isPlaying, setIsPlaying] = useState(true);
+  const [customDurationSec, setCustomDurationSec] = useState<number | null>(null);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [isPageVisible, setIsPageVisible] = useState(
     typeof document !== 'undefined' ? document.visibilityState === 'visible' : true
@@ -166,6 +167,7 @@ export default function App() {
   const [isControllingMac, setIsControllingMac] = useState(false);
   const [isPairingHelper, setIsPairingHelper] = useState(false);
   const macLiveAbortRef = useRef<AbortController | null>(null);
+  const macOperationIdRef = useRef<string | null>(null);
 
   const isExportBusy =
     isRecording || isCapturingPng || isApplyingMacStatic || isApplyingMacLive;
@@ -300,7 +302,7 @@ export default function App() {
   }, [refreshMacosStatus]);
 
   useEffect(() => {
-    if (!exportOpen || document.visibilityState !== 'visible') return;
+    if (document.visibilityState !== 'visible' || (!exportOpen && !macosStatus.live?.running)) return;
     const ctrl = new AbortController();
     void refreshMacosStatus(ctrl.signal);
     const timer = window.setInterval(() => {
@@ -310,7 +312,7 @@ export default function App() {
       ctrl.abort();
       window.clearInterval(timer);
     };
-  }, [exportOpen, macosStatus.supported, isPageVisible, refreshMacosStatus]);
+  }, [exportOpen, macosStatus.live?.running, isPageVisible, refreshMacosStatus]);
 
   // Pause rendering when tab goes to background
   useEffect(() => {
@@ -961,9 +963,10 @@ export default function App() {
         defaultSpeed: preset.defaultSpeed,
         isPlaying,
         lumenBaseLoop,
+        customDurationSec,
         paperComponent: preset.engine === 'paper' ? preset.component : undefined,
       }),
-    [preset, activeTuning.speed, isPlaying, lumenBaseLoop]
+    [preset, activeTuning.speed, isPlaying, lumenBaseLoop, customDurationSec]
   );
 
   const handleChangeResolution = useCallback((res: ExportResolution) => {
@@ -995,6 +998,7 @@ export default function App() {
     });
 
     const controller = startLoopVideoRecording({
+      customDurationSec,
       acquireSource: (width, height) =>
         createExportSource(
           {
@@ -1049,6 +1053,7 @@ export default function App() {
     lumenBaseLoop,
     activeFavorite,
     resolution,
+    customDurationSec,
   ]);
 
   const handleCancelRecord = useCallback(() => {
@@ -1183,7 +1188,9 @@ export default function App() {
     macLiveAbortRef.current = abort;
 
     try {
-      // Best-effort first-frame static fallback (keeps live layer active if already running)
+      // Capture the first frame now, but bind it to the new live operation after it completes.
+      // Uploading it as a static wallpaper here would replace the old live layer during a retry.
+      let fallbackBlob: Blob | undefined;
       try {
         const fallbackPng = await capturePngFrame({
           acquireSource: (width, height) =>
@@ -1207,12 +1214,7 @@ export default function App() {
           download: false,
         });
         if (abort.signal.aborted) throw new Error('CANCELLED');
-        await uploadMacStaticWallpaper(fallbackPng.blob, {
-          target: displayTarget,
-          presetTitle: displayTitle,
-          keepLive: true,
-          signal: abort.signal,
-        });
+        fallbackBlob = fallbackPng.blob;
       } catch (fallbackErr) {
         if (
           abort.signal.aborted ||
@@ -1228,6 +1230,7 @@ export default function App() {
       setMacLiveStageText(null);
 
       const controller = startLoopVideoRecording({
+        customDurationSec,
         acquireSource: (width, height) =>
           createExportSource(
             {
@@ -1264,6 +1267,8 @@ export default function App() {
         resolution,
         presetTitle: displayTitle,
         studioUrl: window.location.origin,
+        fallbackBlob,
+        onOperation: (operation) => { macOperationIdRef.current = operation.id; },
         signal: abort.signal,
       });
       setMacosStatus(nextStatus);
@@ -1273,8 +1278,8 @@ export default function App() {
       });
     } catch (err) {
       const isCancelled =
-        abort.signal.aborted ||
         (err instanceof Error && (err.message === 'CANCELLED' || err.name === 'AbortError'));
+      await refreshMacosStatus();
       setExportStatus({
         type: 'error',
         text: isCancelled
@@ -1286,6 +1291,7 @@ export default function App() {
     } finally {
       recorderRef.current = null;
       macLiveAbortRef.current = null;
+      macOperationIdRef.current = null;
       setIsApplyingMacLive(false);
       setMacLiveStageText(null);
       setRecordProgress(null);
@@ -1303,6 +1309,7 @@ export default function App() {
     resolution,
     displayTarget,
     displayTitle,
+    customDurationSec,
   ]);
 
   const handleCancelMacLive = useCallback(() => {
@@ -1315,7 +1322,7 @@ export default function App() {
       if (isControllingMac || !macosStatus.supported) return;
       setIsControllingMac(true);
       try {
-        const nextStatus = await sendMacWallpaperControl(action);
+        const nextStatus = await sendMacWallpaperControl(action, displayTarget);
         setMacosStatus(nextStatus);
         setExportStatus({
           type: 'success',
@@ -1335,7 +1342,7 @@ export default function App() {
         setIsControllingMac(false);
       }
     },
-    [isControllingMac, macosStatus.supported]
+    [isControllingMac, macosStatus.supported, displayTarget]
   );
 
   const handlePairHelper = useCallback(async () => {
@@ -1479,6 +1486,9 @@ export default function App() {
         onMacControl={(action) => void handleMacControl(action)}
         onPairHelper={() => void handlePairHelper()}
         onWakeHelper={wakeHelper}
+        customDurationSec={customDurationSec}
+        onChangeDuration={setCustomDurationSec}
+        onRefreshHelper={() => void refreshMacosStatus()}
         onOpenLumenNativeExport={handleOpenLumenNativeExport}
       />
 

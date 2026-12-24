@@ -26,6 +26,7 @@ export interface MacLiveState {
 export interface MacWallpaperStatus {
   supported: boolean;
   platform: string;
+  availability?: 'available' | 'unpaired' | 'unavailable' | 'error';
   paired?: boolean;
   state?: string;
   stateRevision?: number;
@@ -34,16 +35,47 @@ export interface MacWallpaperStatus {
   live: MacLiveState | null;
   errorCode?: string;
 }
+export function detectHelperPlatform(ua = typeof navigator !== 'undefined' ? navigator.userAgent : ''): 'darwin' | 'win32' | 'unknown' {
+  if (/Android|iPhone|iPad|iPod|Mobile/i.test(ua)) return 'unknown';
+  return /Windows NT/i.test(ua) ? 'win32' : /Macintosh/i.test(ua) ? 'darwin' : 'unknown';
+}
 
 export interface DisplayTargetOption { value: string; label: string; }
 
 export const UNSUPPORTED_MAC_STATUS: MacWallpaperStatus = {
   supported: false,
   platform: 'unknown',
+  availability: 'unavailable',
   paired: false,
   displays: [],
   live: null,
 };
+
+const LOCAL_HELPER_DOWNLOADS = {
+  darwin: '/helper-downloads/FocusLab-Wallpaper-Helper-macOS.zip',
+  win32: '/helper-downloads/FocusLab-Wallpaper-Helper-Windows-x64.zip',
+} as const;
+export const HELPER_RELEASE_DOWNLOADS = {
+  darwin: 'https://github.com/xiangluffy/paper-shaders-studio/releases/latest/download/FocusLab-Wallpaper-Helper-macOS.zip',
+  win32: 'https://github.com/xiangluffy/paper-shaders-studio/releases/latest/download/FocusLab-Wallpaper-Helper-Windows-x64.zip',
+} as const;
+
+/**
+ * Local helper artifacts are the default so an offline share package works.
+ * A deployment can override either URL at build time without changing the UI.
+ */
+export function getHelperDownloadUrl(platform: string): string | null {
+  const configured = platform === 'darwin'
+    ? (import.meta.env?.VITE_HELPER_MAC_URL || import.meta.env?.VITE_FOCUSLAB_MAC_HELPER_URL)
+    : platform === 'win32'
+      ? (import.meta.env?.VITE_HELPER_WIN_URL || import.meta.env?.VITE_FOCUSLAB_WINDOWS_HELPER_URL)
+      : undefined;
+  if (typeof configured === 'string' && configured.trim()) return configured.trim();
+  if (typeof location !== 'undefined' && location.hostname !== '127.0.0.1' && location.hostname !== 'localhost') {
+    return platform === 'darwin' || platform === 'win32' ? HELPER_RELEASE_DOWNLOADS[platform] : null;
+  }
+  return platform === 'darwin' || platform === 'win32' ? LOCAL_HELPER_DOWNLOADS[platform] : null;
+}
 
 export function shouldShowMacWallpaperTab(status: MacWallpaperStatus | null | undefined): boolean {
   return Boolean(status?.supported === true && (status.platform === 'darwin' || status.platform === 'win32'));
@@ -74,6 +106,7 @@ function statusFromHelper(status: HelperStatusData): MacWallpaperStatus {
   return {
     supported: true,
     platform: status.platform,
+    availability: status.paired ? 'available' : 'unpaired',
     paired: status.paired,
     state: status.state,
     stateRevision: status.stateRevision,
@@ -84,12 +117,12 @@ function statusFromHelper(status: HelperStatusData): MacWallpaperStatus {
 }
 
 function errorStatus(error: unknown): MacWallpaperStatus {
-  const ua = typeof navigator !== 'undefined' ? navigator.userAgent : '';
-  const platform = /Windows/i.test(ua) ? 'win32' : /Macintosh|Mac OS X/i.test(ua) ? 'darwin' : 'unknown';
+  const platform = detectHelperPlatform();
   return {
     ...UNSUPPORTED_MAC_STATUS,
     supported: platform !== 'unknown',
     platform,
+    availability: error instanceof HelperClientError && error.code === 'helper_unavailable' ? 'unavailable' : error instanceof HelperClientError && error.code === 'unauthorized' ? 'unpaired' : 'error',
     errorCode: error instanceof HelperClientError ? error.code : 'helper_unavailable',
   };
 }
@@ -98,8 +131,12 @@ export async function fetchMacWallpaperStatus(signal?: AbortSignal): Promise<Mac
   try {
     const health = await helperClient.health(signal);
     if (!health || !health.ok) return UNSUPPORTED_MAC_STATUS;
+    const expectedPlatform = detectHelperPlatform();
+    if (expectedPlatform !== 'unknown' && health.platform !== expectedPlatform) {
+      throw new HelperClientError({ code: 'protocol_version_unsupported', message: '本机端口响应的平台与当前系统不一致，请检查小助手。', retryable: false });
+    }
     if (!helperClient.paired) {
-      return { supported: true, platform: health.platform, paired: false, displays: [], live: null };
+      return { supported: true, platform: health.platform, availability: 'unpaired', paired: false, displays: [], live: null };
     }
     return statusFromHelper(await helperClient.status(signal));
   } catch (error) {
@@ -127,17 +164,30 @@ export async function uploadMacStaticWallpaper(blob: Blob, opts: {
 }
 
 export async function uploadMacLiveWallpaper(blob: Blob, opts: {
-  target: string; resolution: ExportResolution; presetTitle: string; studioUrl: string; signal?: AbortSignal;
+  target: string; resolution: ExportResolution; presetTitle: string; studioUrl: string; fallbackBlob?: Blob; signal?: AbortSignal;
+  onOperation?: (operation: HelperOperation) => void;
 }): Promise<MacWallpaperStatus> {
   const operation = await helperClient.applyLive(blob, {
     target: opts.target, resolution: opts.resolution, presetTitle: opts.presetTitle, signal: opts.signal,
   });
+  opts.onOperation?.(operation);
   await waitOperation(operation, opts.signal);
-  return fetchMacWallpaperStatus(opts.signal);
+  if (opts.fallbackBlob && !opts.signal?.aborted) {
+    const fallback = await helperClient.uploadFallbackFrame(opts.fallbackBlob, operation.id, {
+      target: opts.target, presetTitle: opts.presetTitle, signal: opts.signal,
+    });
+    opts.onOperation?.(fallback);
+    await waitOperation(fallback, opts.signal);
+  }
+  return fetchMacWallpaperStatus();
 }
 
-export async function sendMacWallpaperControl(action: 'pause' | 'resume' | 'stop'): Promise<MacWallpaperStatus> {
-  await waitOperation(await helperClient.control(action), undefined);
+export function cancelMacWallpaperOperation(id: string, signal?: AbortSignal): Promise<HelperOperation> {
+  return helperClient.cancelOperation(id, { signal });
+}
+
+export async function sendMacWallpaperControl(action: 'pause' | 'resume' | 'stop', target = 'all'): Promise<MacWallpaperStatus> {
+  await waitOperation(await helperClient.control(action, { target }), undefined);
   return fetchMacWallpaperStatus();
 }
 

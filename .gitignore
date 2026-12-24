@@ -6,6 +6,7 @@ dist/
 .studio-runtime/
 Evidence/
 release/
+public/helper-downloads/
 DESIGN_PLAN.md
 
 # Exported media & archives

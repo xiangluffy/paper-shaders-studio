@@ -30,8 +30,6 @@
 | `src/shaders/cosmosShaders.ts` | 深空极光 WebGL2 片段着色器（体积极光帷幕、3D 视差星海、猎户座星云、引力奇点黑洞） |
 | `src/components/NativeWebGL2View.tsx` | `cosmos` 原生 WebGL2 实时渲染与确定性 `renderAt(phase)` 视图组件 |
 | `src/utils/thumbnails.ts` | 离线缩略图 URL 构造、CSS 渐变兜底与收藏配方 `320×180` 轻量快照抓帧工具 |
-| `src/utils/popoverPosition.ts` | 悬停大图预览弹窗四向防裁边与视口钳制纯函数定位算法 |
-| `src/components/PresetPreviewPopover.tsx` | Portal 渲染的 `360px` 深色毛玻璃 16:9 悬停大图预览弹窗 |
 | `scripts/generate-thumbnails.mjs` | 离线 512×288 真实 WebP 缩略图批量生成与质量校验脚本（输出 `public/thumbnails/*.webp`） |
 | `src/utils/storage.ts` | `localStorage`（`paper-shaders-studio:v2`）全量预设自动记忆、独立隔离收藏配方、精确去重切换收藏、重命名/复制/删除/JSON 导入导出、恢复默认（不删收藏） |
 | `src/utils/imagePalette.ts` | 100% 本地离线图片主色聚类引擎（96×96 离屏采样 + 确定性加权 K-Means++，支持 `dark-studio` 暗室适配 / `faithful` 忠实原图与 `variantIndex` 换搭配） |
@@ -40,15 +38,15 @@
 | `src/utils/render-source.tsx` | 独立离屏精确分辨率（1920×1080 / 3840×2160）渲染源工厂，彻底隔离 DOM/HUD |
 | `src/components/WallpaperStage.tsx` | 三大引擎统一舞台、确定性 `renderAt(seconds, phase)` 与 LUMEN 双向状态读取 |
 | `src/components/TopBar.tsx` | 左上引擎分段切换 + `★ 收藏 (N)` 入口 + 序号胶囊 |
-| `src/components/ExportPopover.tsx` | 右上极简弹卡（macOS 本地自动显示 `应用到 Mac` + `下载文件` 两段切换，支持 1080p/4K 一键静/动态壁纸、在线暂停/停止与完整循环 MP4/PNG 导出；非 macOS 自动隐藏 Mac 页签） |
-| `src/utils/macosWallpaper.ts` | 前端 macOS 壁纸桥接 API、显示目标选项构造与跨平台 UI 隐藏判定 |
-| `macos/WallpaperHelper.swift` | 零第三方依赖原生 macOS AppKit + AVFoundation 伴侣（多屏/全 Spaces 桌面底层 `AVPlayerLooper`、息屏/锁屏/遮挡自动省电暂停、无 Dock 菜单栏控制、`--list-displays`/`--status`/`--set-static`/`--daemon`） |
+| `src/components/ExportPopover.tsx` | 右上 316px 弹卡（Mac/Windows 自动显示设为壁纸与下载文件两段切换，支持 1080p/4K 一键静/动态壁纸、在线暂停/停止与完整循环 MP4/PNG 导出；Linux/移动端仅下载） |
+| `src/utils/macosWallpaper.ts` | 统一 helperClient 适配、显示目标选项和跨平台下载配置 |
+| `macos/WallpaperHelper.swift` | 零第三方依赖原生 macOS AppKit + AVFoundation 伴侣（多屏/全 Spaces 桌面底层 `AVPlayerLooper`、仅用户手动暂停/继续/停止，不阻止系统休眠、无 Dock 菜单栏控制、独立 `127.0.0.1:47321` 协议、Keychain 配对及纯 wake URI） |
 | `scripts/build-mac-helper.mjs` | darwin-only 自动按 SHA-256 编译管理脚本（二进制落盘于 `~/Library/Application Support/PaperShadersStudio/bin/`，绝不污染项目与分享包） |
 | `scripts/macos-wallpaper.mjs` | Node 侧原生伴侣调用器（含唯一时间戳文件名防 `NSWorkspace` 缓存跳过、旧文件清理与 `detached` 独立进程拉起） |
 | `src/components/BottomDock.tsx` | 底部自动隐藏控制坞（预设快选触发、单色拾色器、`- [N] +` 色数步进器、随机配色、速度、参数、收藏、恢复默认、暂停、全屏） |
 | `src/components/ParamInspector.tsx` | `320px` 深色毛玻璃真实开源参数调试面板 |
-| `src/components/PresetDrawer.tsx` | `P`/`K` 呼出的 16:9 缩略图网格快选与收藏抽屉（含悬停大图预览联动、搜索过滤、收藏 JSON 备份、二次确认「全部恢复默认」） |
-| `vite.config.ts` | `/studio-project.json` 项目标识、仅限本机 `127.0.0.1` 的 `/api/macos-wallpaper/*` 桥接（非 macOS 返回 `supported: false`）与可选 `/api/encode-mp4` FFmpeg 兜底 |
+| `src/components/PresetDrawer.tsx` | `P`/`K` 呼出的 16:9 缩略图网格快选与收藏抽屉（含卡片轻微反馈、搜索过滤、收藏 JSON 备份、二次确认「全部恢复默认」） |
+| `vite.config.ts` | 静态开发/preview 配置及可选编码工具；桌面助手直连独立 47321 服务 |
 | `scripts/launch.mjs` | 跨平台启动器（复用同目录实例、自动分配端口、跨 OS 打开浏览器、干净回收子进程） |
 | `scripts/pack-share.mjs` | 零依赖纯 Node 分享 Zip 打包器（白名单 + 敏感路径扫描 + Unix 权限写入） |
 

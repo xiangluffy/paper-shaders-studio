@@ -1,0 +1,705 @@
+{
+  "ok": true,
+  "viewport": {
+    "width": 1920,
+    "height": 1080,
+    "dpr": 1
+  },
+  "ranges": {
+    "prevLeft": 0,
+    "prevTop": 0,
+    "nextLeft": 0,
+    "nextTop": 0
+  },
+  "hoverCheck": {
+    "images": 132,
+    "largePreview": false,
+    "hasSnapshot": true
+  },
+  "rows": [
+    {
+      "label": "paper-meshgradient-default",
+      "preset": "paper-meshgradient-default",
+      "title": "MeshGradient · 深海极光",
+      "colors": "4",
+      "prev": {
+        "left": 394.2421875,
+        "top": 990.5,
+        "width": 28,
+        "height": 28
+      },
+      "next": {
+        "left": 426.2421875,
+        "top": 990.5,
+        "width": 28,
+        "height": 28
+      }
+    },
+    {
+      "label": "paper-meshgradient-default:next",
+      "preset": "paper-meshgradient-ink",
+      "title": "MeshGradient · 水墨流云",
+      "colors": "2",
+      "prev": {
+        "left": 394.2421875,
+        "top": 990.5,
+        "width": 28,
+        "height": 28
+      },
+      "next": {
+        "left": 426.2421875,
+        "top": 990.5,
+        "width": 28,
+        "height": 28
+      }
+    },
+    {
+      "label": "paper-meshgradient-default:previous",
+      "preset": "paper-meshgradient-default",
+      "title": "MeshGradient · 深海极光",
+      "colors": "4",
+      "prev": {
+        "left": 394.2421875,
+        "top": 990.5,
+        "width": 28,
+        "height": 28
+      },
+      "next": {
+        "left": 426.2421875,
+        "top": 990.5,
+        "width": 28,
+        "height": 28
+      }
+    },
+    {
+      "label": "paper-dotgrid-tree-line",
+      "preset": "paper-dotgrid-tree-line",
+      "title": "DotGrid · 林影点阵",
+      "colors": "3",
+      "prev": {
+        "left": 394.2421875,
+        "top": 990.5,
+        "width": 28,
+        "height": 28
+      },
+      "next": {
+        "left": 426.2421875,
+        "top": 990.5,
+        "width": 28,
+        "height": 28
+      }
+    },
+    {
+      "label": "paper-dotgrid-tree-line:next",
+      "preset": "paper-dotgrid-wallpaper",
+      "title": "DotGrid · 几何壁纸格",
+      "colors": "3",
+      "prev": {
+        "left": 394.2421875,
+        "top": 990.5,
+        "width": 28,
+        "height": 28
+      },
+      "next": {
+        "left": 426.2421875,
+        "top": 990.5,
+        "width": 28,
+        "height": 28
+      }
+    },
+    {
+      "label": "paper-dotgrid-tree-line:previous",
+      "preset": "paper-dotgrid-tree-line",
+      "title": "DotGrid · 林影点阵",
+      "colors": "3",
+      "prev": {
+        "left": 394.2421875,
+        "top": 990.5,
+        "width": 28,
+        "height": 28
+      },
+      "next": {
+        "left": 426.2421875,
+        "top": 990.5,
+        "width": 28,
+        "height": 28
+      }
+    },
+    {
+      "label": "paper-gemsmoke-fluorescent",
+      "preset": "paper-gemsmoke-fluorescent",
+      "title": "GemSmoke · 荧光翡翠",
+      "colors": "3",
+      "prev": {
+        "left": 394.2421875,
+        "top": 990.5,
+        "width": 28,
+        "height": 28
+      },
+      "next": {
+        "left": 426.2421875,
+        "top": 990.5,
+        "width": 28,
+        "height": 28
+      }
+    },
+    {
+      "label": "paper-gemsmoke-fluorescent:next",
+      "preset": "paper-gemsmoke-infrared",
+      "title": "GemSmoke · 红外棱烟",
+      "colors": "5",
+      "prev": {
+        "left": 394.2421875,
+        "top": 990.5,
+        "width": 28,
+        "height": 28
+      },
+      "next": {
+        "left": 426.2421875,
+        "top": 990.5,
+        "width": 28,
+        "height": 28
+      }
+    },
+    {
+      "label": "paper-gemsmoke-fluorescent:previous",
+      "preset": "paper-gemsmoke-fluorescent",
+      "title": "GemSmoke · 荧光翡翠",
+      "colors": "3",
+      "prev": {
+        "left": 394.2421875,
+        "top": 990.5,
+        "width": 28,
+        "height": 28
+      },
+      "next": {
+        "left": 426.2421875,
+        "top": 990.5,
+        "width": 28,
+        "height": 28
+      }
+    },
+    {
+      "label": "paper-spiral-default",
+      "preset": "paper-spiral-default",
+      "title": "Spiral · 极光旋涡",
+      "colors": "2",
+      "prev": {
+        "left": 394.2421875,
+        "top": 990.5,
+        "width": 28,
+        "height": 28
+      },
+      "next": {
+        "left": 426.2421875,
+        "top": 990.5,
+        "width": 28,
+        "height": 28
+      }
+    },
+    {
+      "label": "paper-spiral-default:next",
+      "preset": "paper-spiral-jungle",
+      "title": "Spiral · 幽林螺旋",
+      "colors": "2",
+      "prev": {
+        "left": 394.2421875,
+        "top": 990.5,
+        "width": 28,
+        "height": 28
+      },
+      "next": {
+        "left": 426.2421875,
+        "top": 990.5,
+        "width": 28,
+        "height": 28
+      }
+    },
+    {
+      "label": "paper-spiral-default:previous",
+      "preset": "paper-spiral-default",
+      "title": "Spiral · 极光旋涡",
+      "colors": "2",
+      "prev": {
+        "left": 394.2421875,
+        "top": 990.5,
+        "width": 28,
+        "height": 28
+      },
+      "next": {
+        "left": 426.2421875,
+        "top": 990.5,
+        "width": 28,
+        "height": 28
+      }
+    },
+    {
+      "label": "cosmos-aurora-midnight",
+      "preset": "cosmos-aurora-midnight",
+      "title": "Aurora · 午夜蓝紫极光",
+      "colors": "4",
+      "prev": {
+        "left": 394.2421875,
+        "top": 990.5,
+        "width": 28,
+        "height": 28
+      },
+      "next": {
+        "left": 426.2421875,
+        "top": 990.5,
+        "width": 28,
+        "height": 28
+      }
+    },
+    {
+      "label": "cosmos-aurora-midnight:next",
+      "preset": "cosmos-aurora-storm",
+      "title": "Aurora · 太阳磁暴极光",
+      "colors": "4",
+      "prev": {
+        "left": 394.2421875,
+        "top": 990.5,
+        "width": 28,
+        "height": 28
+      },
+      "next": {
+        "left": 426.2421875,
+        "top": 990.5,
+        "width": 28,
+        "height": 28
+      }
+    },
+    {
+      "label": "cosmos-aurora-midnight:previous",
+      "preset": "cosmos-aurora-midnight",
+      "title": "Aurora · 午夜蓝紫极光",
+      "colors": "4",
+      "prev": {
+        "left": 394.2421875,
+        "top": 990.5,
+        "width": 28,
+        "height": 28
+      },
+      "next": {
+        "left": 426.2421875,
+        "top": 990.5,
+        "width": 28,
+        "height": 28
+      }
+    },
+    {
+      "label": "gradient-aurora-sphere",
+      "preset": "gradient-aurora-sphere",
+      "title": "sphere · 极光玻璃球",
+      "colors": "3",
+      "prev": {
+        "left": 394.2421875,
+        "top": 990.5,
+        "width": 28,
+        "height": 28
+      },
+      "next": {
+        "left": 426.2421875,
+        "top": 990.5,
+        "width": 28,
+        "height": 28
+      }
+    },
+    {
+      "label": "gradient-aurora-sphere:next",
+      "preset": "gradient-cyber-cyan",
+      "title": "waterPlane · 赛博青紫",
+      "colors": "3",
+      "prev": {
+        "left": 394.2421875,
+        "top": 990.5,
+        "width": 28,
+        "height": 28
+      },
+      "next": {
+        "left": 426.2421875,
+        "top": 990.5,
+        "width": 28,
+        "height": 28
+      }
+    },
+    {
+      "label": "gradient-aurora-sphere:previous",
+      "preset": "gradient-aurora-sphere",
+      "title": "sphere · 极光玻璃球",
+      "colors": "3",
+      "prev": {
+        "left": 394.2421875,
+        "top": 990.5,
+        "width": 28,
+        "height": 28
+      },
+      "next": {
+        "left": 426.2421875,
+        "top": 990.5,
+        "width": 28,
+        "height": 28
+      }
+    },
+    {
+      "label": "palette:0",
+      "preset": "paper-meshgradient-default",
+      "title": "MeshGradient · 深海极光",
+      "colors": "4",
+      "prev": {
+        "left": 394.2421875,
+        "top": 990.5,
+        "width": 28,
+        "height": 28
+      },
+      "next": {
+        "left": 426.2421875,
+        "top": 990.5,
+        "width": 28,
+        "height": 28
+      }
+    },
+    {
+      "label": "palette:1",
+      "preset": "paper-meshgradient-default",
+      "title": "MeshGradient · 深海极光",
+      "colors": "5",
+      "prev": {
+        "left": 394.2421875,
+        "top": 990.5,
+        "width": 28,
+        "height": 28
+      },
+      "next": {
+        "left": 426.2421875,
+        "top": 990.5,
+        "width": 28,
+        "height": 28
+      }
+    },
+    {
+      "label": "palette:2",
+      "preset": "paper-meshgradient-default",
+      "title": "MeshGradient · 深海极光",
+      "colors": "6",
+      "prev": {
+        "left": 394.2421875,
+        "top": 990.5,
+        "width": 28,
+        "height": 28
+      },
+      "next": {
+        "left": 426.2421875,
+        "top": 990.5,
+        "width": 28,
+        "height": 28
+      }
+    },
+    {
+      "label": "palette:3",
+      "preset": "paper-meshgradient-default",
+      "title": "MeshGradient · 深海极光",
+      "colors": "7",
+      "prev": {
+        "left": 394.2421875,
+        "top": 990.5,
+        "width": 28,
+        "height": 28
+      },
+      "next": {
+        "left": 426.2421875,
+        "top": 990.5,
+        "width": 28,
+        "height": 28
+      }
+    },
+    {
+      "label": "palette:4",
+      "preset": "paper-meshgradient-default",
+      "title": "MeshGradient · 深海极光",
+      "colors": "8",
+      "prev": {
+        "left": 394.2421875,
+        "top": 990.5,
+        "width": 28,
+        "height": 28
+      },
+      "next": {
+        "left": 426.2421875,
+        "top": 990.5,
+        "width": 28,
+        "height": 28
+      }
+    },
+    {
+      "label": "palette:5",
+      "preset": "paper-meshgradient-default",
+      "title": "MeshGradient · 深海极光",
+      "colors": "9",
+      "prev": {
+        "left": 394.2421875,
+        "top": 990.5,
+        "width": 28,
+        "height": 28
+      },
+      "next": {
+        "left": 426.2421875,
+        "top": 990.5,
+        "width": 28,
+        "height": 28
+      }
+    },
+    {
+      "label": "palette:6",
+      "preset": "paper-meshgradient-default",
+      "title": "MeshGradient · 深海极光",
+      "colors": "10",
+      "prev": {
+        "left": 394.2421875,
+        "top": 990.5,
+        "width": 28,
+        "height": 28
+      },
+      "next": {
+        "left": 426.2421875,
+        "top": 990.5,
+        "width": 28,
+        "height": 28
+      }
+    },
+    {
+      "label": "palette-down:0",
+      "preset": "paper-meshgradient-default",
+      "title": "MeshGradient · 深海极光",
+      "colors": "9",
+      "prev": {
+        "left": 394.2421875,
+        "top": 990.5,
+        "width": 28,
+        "height": 28
+      },
+      "next": {
+        "left": 426.2421875,
+        "top": 990.5,
+        "width": 28,
+        "height": 28
+      }
+    },
+    {
+      "label": "palette-down:1",
+      "preset": "paper-meshgradient-default",
+      "title": "MeshGradient · 深海极光",
+      "colors": "8",
+      "prev": {
+        "left": 394.2421875,
+        "top": 990.5,
+        "width": 28,
+        "height": 28
+      },
+      "next": {
+        "left": 426.2421875,
+        "top": 990.5,
+        "width": 28,
+        "height": 28
+      }
+    },
+    {
+      "label": "palette-down:2",
+      "preset": "paper-meshgradient-default",
+      "title": "MeshGradient · 深海极光",
+      "colors": "7",
+      "prev": {
+        "left": 394.2421875,
+        "top": 990.5,
+        "width": 28,
+        "height": 28
+      },
+      "next": {
+        "left": 426.2421875,
+        "top": 990.5,
+        "width": 28,
+        "height": 28
+      }
+    },
+    {
+      "label": "palette-down:3",
+      "preset": "paper-meshgradient-default",
+      "title": "MeshGradient · 深海极光",
+      "colors": "6",
+      "prev": {
+        "left": 394.2421875,
+        "top": 990.5,
+        "width": 28,
+        "height": 28
+      },
+      "next": {
+        "left": 426.2421875,
+        "top": 990.5,
+        "width": 28,
+        "height": 28
+      }
+    },
+    {
+      "label": "palette-down:4",
+      "preset": "paper-meshgradient-default",
+      "title": "MeshGradient · 深海极光",
+      "colors": "5",
+      "prev": {
+        "left": 394.2421875,
+        "top": 990.5,
+        "width": 28,
+        "height": 28
+      },
+      "next": {
+        "left": 426.2421875,
+        "top": 990.5,
+        "width": 28,
+        "height": 28
+      }
+    },
+    {
+      "label": "palette-down:5",
+      "preset": "paper-meshgradient-default",
+      "title": "MeshGradient · 深海极光",
+      "colors": "4",
+      "prev": {
+        "left": 394.2421875,
+        "top": 990.5,
+        "width": 28,
+        "height": 28
+      },
+      "next": {
+        "left": 426.2421875,
+        "top": 990.5,
+        "width": 28,
+        "height": 28
+      }
+    },
+    {
+      "label": "palette-down:6",
+      "preset": "paper-meshgradient-default",
+      "title": "MeshGradient · 深海极光",
+      "colors": "3",
+      "prev": {
+        "left": 394.2421875,
+        "top": 990.5,
+        "width": 28,
+        "height": 28
+      },
+      "next": {
+        "left": 426.2421875,
+        "top": 990.5,
+        "width": 28,
+        "height": 28
+      }
+    },
+    {
+      "label": "palette-down:7",
+      "preset": "paper-meshgradient-default",
+      "title": "MeshGradient · 深海极光",
+      "colors": "2",
+      "prev": {
+        "left": 394.2421875,
+        "top": 990.5,
+        "width": 28,
+        "height": 28
+      },
+      "next": {
+        "left": 426.2421875,
+        "top": 990.5,
+        "width": 28,
+        "height": 28
+      }
+    },
+    {
+      "label": "favorited",
+      "preset": "paper-meshgradient-default",
+      "title": "MeshGradient · 深海极光",
+      "colors": "2",
+      "prev": {
+        "left": 394.2421875,
+        "top": 990.5,
+        "width": 28,
+        "height": 28
+      },
+      "next": {
+        "left": 426.2421875,
+        "top": 990.5,
+        "width": 28,
+        "height": 28
+      }
+    },
+    {
+      "label": "unfavorited",
+      "preset": "paper-meshgradient-default",
+      "title": "MeshGradient · 深海极光",
+      "colors": "2",
+      "prev": {
+        "left": 394.2421875,
+        "top": 990.5,
+        "width": 28,
+        "height": 28
+      },
+      "next": {
+        "left": 426.2421875,
+        "top": 990.5,
+        "width": 28,
+        "height": 28
+      }
+    },
+    {
+      "label": "parameters-open",
+      "preset": "paper-meshgradient-default",
+      "title": "MeshGradient · 深海极光",
+      "colors": "2",
+      "prev": {
+        "left": 394.2421875,
+        "top": 990.5,
+        "width": 28,
+        "height": 28
+      },
+      "next": {
+        "left": 426.2421875,
+        "top": 990.5,
+        "width": 28,
+        "height": 28
+      }
+    },
+    {
+      "label": "modified",
+      "preset": "paper-meshgradient-default",
+      "title": "MeshGradient · 深海极光",
+      "colors": "2",
+      "prev": {
+        "left": 394.2421875,
+        "top": 990.5,
+        "width": 28,
+        "height": 28
+      },
+      "next": {
+        "left": 426.2421875,
+        "top": 990.5,
+        "width": 28,
+        "height": 28
+      }
+    },
+    {
+      "label": "reset-default",
+      "preset": "paper-meshgradient-default",
+      "title": "MeshGradient · 深海极光",
+      "colors": "4",
+      "prev": {
+        "left": 394.2421875,
+        "top": 990.5,
+        "width": 28,
+        "height": 28
+      },
+      "next": {
+        "left": 426.2421875,
+        "top": 990.5,
+        "width": 28,
+        "height": 28
+      }
+    }
+  ]
+}

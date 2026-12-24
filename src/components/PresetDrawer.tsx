@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Check,
   Copy,
@@ -18,13 +18,8 @@ import {
   type EngineId,
   type WallpaperPreset,
 } from '../data/presets';
-import type { RectLike } from '../utils/popoverPosition';
 import type { FavoriteRecipe, WallpaperTuningState } from '../utils/storage';
 import { buildFallbackGradient, getPresetThumbnailUrl } from '../utils/thumbnails';
-import {
-  PresetPreviewPopover,
-  type PreviewPopoverItem,
-} from './PresetPreviewPopover';
 
 export type DrawerFilterTab = 'all' | 'favorites' | EngineId;
 
@@ -45,19 +40,6 @@ interface PresetDrawerProps {
   onImportFavorites: (rawJson: string) => { count: number; error?: string };
   onResetAllPresets: () => void;
   onClose: () => void;
-}
-
-const HOVER_OPEN_DELAY_MS = 120;
-
-function toRectLike(rect: DOMRect): RectLike {
-  return {
-    left: rect.left,
-    top: rect.top,
-    right: rect.right,
-    bottom: rect.bottom,
-    width: rect.width,
-    height: rect.height,
-  };
 }
 
 function ThumbnailImage({
@@ -89,7 +71,7 @@ function ThumbnailImage({
           loading="lazy"
           decoding="async"
           onError={() => setFailed(true)}
-          className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
+          className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.015]"
         />
       )}
     </div>
@@ -120,40 +102,10 @@ export function PresetDrawer({
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState('');
   const [feedback, setFeedback] = useState<string | null>(null);
-  const [previewItem, setPreviewItem] = useState<PreviewPopoverItem | null>(null);
 
-  const drawerRef = useRef<HTMLElement | null>(null);
   const activeItemRef = useRef<HTMLButtonElement | null>(null);
   const searchRef = useRef<HTMLInputElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
-  const hoverTimerRef = useRef<number | null>(null);
-  const previewOpenRef = useRef(false);
-
-  previewOpenRef.current = Boolean(previewItem);
-
-  const clearPreview = useCallback(() => {
-    if (hoverTimerRef.current) {
-      window.clearTimeout(hoverTimerRef.current);
-      hoverTimerRef.current = null;
-    }
-    setPreviewItem(null);
-  }, []);
-
-  const schedulePreview = useCallback((nextItem: PreviewPopoverItem) => {
-    if (hoverTimerRef.current) {
-      window.clearTimeout(hoverTimerRef.current);
-      hoverTimerRef.current = null;
-    }
-    // Instant switch when popover is already open; 120ms debounce on initial open to prevent flicker
-    if (previewOpenRef.current) {
-      setPreviewItem(nextItem);
-    } else {
-      hoverTimerRef.current = window.setTimeout(() => {
-        hoverTimerRef.current = null;
-        setPreviewItem(nextItem);
-      }, HOVER_OPEN_DELAY_MS);
-    }
-  }, []);
 
   useEffect(() => {
     if (isOpen) {
@@ -162,22 +114,12 @@ export function PresetDrawer({
       setConfirmResetAll(false);
       setRenamingId(null);
       setFeedback(null);
-      clearPreview();
       const timer = window.setTimeout(() => {
         activeItemRef.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
       }, 40);
       return () => window.clearTimeout(timer);
     }
-    clearPreview();
-  }, [isOpen, initialTab, clearPreview]);
-
-  useEffect(() => {
-    return () => {
-      if (hoverTimerRef.current) {
-        window.clearTimeout(hoverTimerRef.current);
-      }
-    };
-  }, []);
+  }, [isOpen, initialTab]);
 
   // Auto-cancel two-step confirmation after 4s
   useEffect(() => {
@@ -256,24 +198,17 @@ export function PresetDrawer({
     setRenamingId(null);
   };
 
-  const getContainerRect = (): RectLike | null => {
-    const el = drawerRef.current;
-    return el ? toRectLike(el.getBoundingClientRect()) : null;
-  };
-
   return (
     <>
       <div
         aria-hidden="true"
         onClick={() => {
-          clearPreview();
           onClose();
         }}
         className="fixed inset-0 z-30 bg-transparent"
       />
 
       <section
-        ref={drawerRef}
         role="dialog"
         aria-label="预设快选抽屉"
         className="studio-glass-drawer fixed bottom-[104px] left-1/2 z-40 flex max-h-[64vh] w-[min(780px,calc(100vw-32px))] -translate-x-1/2 flex-col overflow-hidden rounded-2xl text-slate-100"
@@ -290,7 +225,6 @@ export function PresetDrawer({
                   role="tab"
                   aria-selected={selected}
                   onClick={() => {
-                    clearPreview();
                     setFilterTab(tab.id);
                   }}
                   className={`cursor-pointer whitespace-nowrap rounded-full px-2.5 py-1 text-[12px] font-medium transition-all duration-150 ${
@@ -316,7 +250,6 @@ export function PresetDrawer({
                 type="text"
                 value={query}
                 onChange={(e) => {
-                  clearPreview();
                   setQuery(e.target.value);
                 }}
                 placeholder="筛选材质或名称..."
@@ -365,7 +298,6 @@ export function PresetDrawer({
             <button
               type="button"
               onClick={() => {
-                clearPreview();
                 onClose();
               }}
               title="关闭抽屉 (Esc)"
@@ -429,8 +361,6 @@ export function PresetDrawer({
 
         {/* Content body: 16:9 thumbnail grid */}
         <div
-          onScroll={clearPreview}
-          onMouseLeave={clearPreview}
           className="studio-scrollbar flex-1 overflow-y-auto px-3.5 py-3"
         >
           {filterTab === 'favorites' ? (
@@ -445,40 +375,18 @@ export function PresetDrawer({
                 {filteredFavorites.map((fav) => {
                   const isActive =
                     activeViewMode === 'favorites' && fav.id === activeFavoriteId;
-                  const base = PRESET_BY_ID[fav.presetId];
                   const dots = fav.state.colors.slice(0, 4);
                   const isEditing = renamingId === fav.id;
                   const thumbSrc = fav.thumbnailDataUrl || getPresetThumbnailUrl(fav.presetId);
-
-                  const handlePreviewAnchor = (el: HTMLElement) => {
-                    if (isEditing) return;
-                    schedulePreview({
-                      key: `fav:${fav.id}`,
-                      presetId: fav.presetId,
-                      title: fav.title,
-                      codeName: base?.codeName ?? fav.engine,
-                      engine: fav.engine,
-                      colorBack: fav.state.colorBack,
-                      colors: fav.state.colors,
-                      thumbnailUrl: thumbSrc,
-                      isActive,
-                      isFavorited: true,
-                      isModified: false,
-                      anchorRect: toRectLike(el.getBoundingClientRect()),
-                      containerRect: getContainerRect(),
-                    });
-                  };
 
                   return (
                     <div
                       key={fav.id}
                       data-testid="favorite-card"
-                      onMouseEnter={(e) => handlePreviewAnchor(e.currentTarget)}
-                      onMouseLeave={clearPreview}
                       className={`group relative flex flex-col rounded-xl border p-1.5 transition-all duration-150 ${
                         isActive
                           ? 'border-[#3B82F6]/80 bg-[#3B82F6]/[0.16] text-white shadow-[0_0_0_1px_rgba(59,130,246,0.35),0_4px_18px_rgba(59,130,246,0.22)]'
-                          : 'border-white/[0.08] bg-white/[0.03] text-slate-200 hover:border-white/20 hover:bg-white/[0.07]'
+                          : 'border-white/[0.08] bg-white/[0.03] text-slate-200 hover:border-white/25'
                       }`}
                     >
                       {isEditing ? (
@@ -518,12 +426,7 @@ export function PresetDrawer({
                           <button
                             ref={isActive ? activeItemRef : undefined}
                             type="button"
-                            onFocus={(e) => handlePreviewAnchor(e.currentTarget)}
-                            onBlur={clearPreview}
-                            onClick={() => {
-                              clearPreview();
-                              onSelectFavorite(fav.id);
-                            }}
+                            onClick={() => onSelectFavorite(fav.id)}
                             className="flex w-full cursor-pointer flex-col text-left outline-none"
                           >
                             <div className="relative">
@@ -563,7 +466,6 @@ export function PresetDrawer({
                               type="button"
                               onClick={(e) => {
                                 e.stopPropagation();
-                                clearPreview();
                                 setRenamingId(fav.id);
                                 setRenameDraft(fav.title);
                               }}
@@ -577,7 +479,6 @@ export function PresetDrawer({
                               type="button"
                               onClick={(e) => {
                                 e.stopPropagation();
-                                clearPreview();
                                 onDuplicateFavorite(fav.id);
                               }}
                               title="复制配方"
@@ -590,7 +491,6 @@ export function PresetDrawer({
                               type="button"
                               onClick={(e) => {
                                 e.stopPropagation();
-                                clearPreview();
                                 onDeleteFavorite(fav.id);
                               }}
                               title="删除收藏"
@@ -635,24 +535,6 @@ export function PresetDrawer({
                       const dots = displayColors.slice(0, 4);
                       const thumbUrl = getPresetThumbnailUrl(preset.id);
 
-                      const triggerPreview = (el: HTMLElement) => {
-                        schedulePreview({
-                          key: `preset:${preset.id}`,
-                          presetId: preset.id,
-                          title: preset.label,
-                          codeName: preset.codeName,
-                          engine: preset.engine,
-                          colorBack: displayBack,
-                          colors: displayColors,
-                          thumbnailUrl: thumbUrl,
-                          isActive,
-                          isFavorited,
-                          isModified: Boolean(saved),
-                          anchorRect: toRectLike(el.getBoundingClientRect()),
-                          containerRect: getContainerRect(),
-                        });
-                      };
-
                       return (
                         <button
                           key={preset.id}
@@ -660,18 +542,11 @@ export function PresetDrawer({
                           type="button"
                           data-testid="preset-card"
                           data-preset-id={preset.id}
-                          onMouseEnter={(e) => triggerPreview(e.currentTarget)}
-                          onMouseLeave={clearPreview}
-                          onFocus={(e) => triggerPreview(e.currentTarget)}
-                          onBlur={clearPreview}
-                          onClick={() => {
-                            clearPreview();
-                            onSelectPresetIndex(globalIndex);
-                          }}
+                          onClick={() => onSelectPresetIndex(globalIndex)}
                           className={`group flex cursor-pointer flex-col rounded-xl border p-1.5 text-left transition-all duration-150 outline-none ${
                             isActive
                               ? 'border-[#3B82F6]/85 bg-[#3B82F6]/[0.16] text-white shadow-[0_0_0_1px_rgba(59,130,246,0.35),0_4px_18px_rgba(59,130,246,0.22)]'
-                              : 'border-white/[0.08] bg-white/[0.03] text-slate-200 hover:border-white/20 hover:bg-white/[0.07] hover:text-white focus-visible:border-[#60A5FA]/80'
+                              : 'border-white/[0.08] bg-white/[0.03] text-slate-200 hover:border-white/25'
                           }`}
                         >
                           <div className="relative">
@@ -738,12 +613,10 @@ export function PresetDrawer({
                 ? `共 ${totalMatches} 条收藏`
                 : `共 ${totalMatches} 套预设 · 已调参 ${modifiedCount} 套`)}
           </span>
-          <span>悬停查看大图 · 点击切换 · Esc 收起</span>
+          <span>点击切换 · Esc 收起</span>
         </div>
       </section>
 
-      {/* Portal hover large preview popover */}
-      <PresetPreviewPopover item={previewItem} />
     </>
   );
 }

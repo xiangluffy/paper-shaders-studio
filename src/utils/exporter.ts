@@ -99,6 +99,7 @@ export function computeLoopCycleDuration(opts: {
   lumenBaseLoop?: number;
   paperComponent?: PaperComponentName;
   fps?: number;
+  customDurationSec?: number | null;
 }): LoopCycleInfo {
   const fps = opts.fps ?? EXPORT_FPS;
   const speedInvalid = !Number.isFinite(opts.speed) || opts.speed <= 0.05;
@@ -119,7 +120,8 @@ export function computeLoopCycleDuration(opts: {
     clampedSec = Math.max(4, Math.min(45, rawSec));
   }
 
-  const cycleSec = Number(clampedSec.toFixed(1));
+  const custom = opts.customDurationSec;
+  const cycleSec = Number((typeof custom === 'number' && Number.isFinite(custom) ? Math.max(3, Math.min(60, custom)) : clampedSec).toFixed(1));
   const totalFrames = Math.max(30, Math.round(cycleSec * fps));
   const strategy = resolveLoopStrategy(opts.engine, opts.paperComponent);
 
@@ -274,6 +276,7 @@ function assertFrame(canvas: HTMLCanvasElement) {
 }
 
 interface ExportOptions {
+  customDurationSec?: number | null;
   acquireSource: (width: number, height: number) => Promise<RenderSource>;
   engine: EngineId;
   paperComponent?: PaperComponentName;
@@ -655,6 +658,7 @@ export function startLoopVideoRecording(
     lumenBaseLoop: opts.lumenBaseLoop,
     paperComponent: opts.paperComponent,
     fps: spec.fps,
+    customDurationSec: opts.customDurationSec,
   });
 
   const promise = (async (): Promise<VideoRecordResult> => {

@@ -58,3 +58,92 @@ test('out of order status responses are discarded by stateRevision', async () =>
   assert.equal(first.stateRevision, 8);
   assert.equal(second.stateRevision, 8);
 });
+
+test('aborting an operation poll requests remote cancellation', async () => {
+  const saved = storage();
+  const paths: string[] = [];
+  const client = new HelperClient({ storage: saved, fetch: async (url) => {
+    const path = new URL(String(url)).pathname;
+    paths.push(path);
+    if (path === '/operations/op-1') {
+      return response({ ok: true, requestId: `op-${paths.length}`, data: {
+        id: 'op-1', kind: 'live', state: 'applying', createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(),
+      } });
+    }
+    if (path === '/status') {
+      return response({ ok: true, requestId: `status-${paths.length}`, data: {
+        protocol: '1.0', version: '1.0.0', platform: 'darwin', paired: true, state: 'applying', stateRevision: 2,
+        displayTopologyRevision: 'topology-1', updatedAt: new Date().toISOString(), displays: [], activeOperation: 'op-1',
+      } });
+    }
+    if (path === '/operations/op-1/cancel') {
+      return response({ ok: true, requestId: `cancel-${paths.length}`, data: {
+        id: 'op-1', kind: 'live', state: 'cancelled', createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(),
+      } });
+    }
+    throw new Error(`unexpected ${path}`);
+  } });
+  (client as unknown as { token: string | null }).token = 'a'.repeat(48);
+  const abort = new AbortController();
+  const pending = client.waitForOperation('op-1', { signal: abort.signal, intervalMs: 1000 });
+  abort.abort();
+  await assert.rejects(pending, (error: unknown) => error instanceof HelperClientError && error.code === 'operation_cancelled');
+  assert.equal(paths.includes('/operations/op-1/cancel'), true);
+});
+
+test('cancelling before the helper returns an operation ID cannot report success', async () => {
+  let calls = 0;
+  const client = new HelperClient({ storage: storage(), fetch: async () => {
+    calls += 1;
+    return response({ ok: true, requestId: 'unexpected', data: {} });
+  } });
+  const abort = new AbortController();
+  abort.abort();
+  await assert.rejects(
+    client.applyLive(new Blob(['mp4'], { type: 'video/mp4' }), { signal: abort.signal }),
+    (error: unknown) => error instanceof DOMException && error.name === 'AbortError'
+  );
+  assert.equal(calls, 0);
+});
+
+test('a remote completion race during cancellation is reported as unconfirmed, never success', async () => {
+  const paths: string[] = [];
+  const client = new HelperClient({ storage: storage(), fetch: async (url) => {
+    const path = new URL(String(url)).pathname;
+    paths.push(path);
+    if (path === '/operations/op-race') {
+      return response({ ok: true, requestId: 'op-race', data: {
+        id: 'op-race', kind: 'live', state: 'applying', createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(),
+      } });
+    }
+    if (path === '/status') {
+      return response({ ok: true, requestId: 'status-race', data: {
+        protocol: '1.0', version: '1.0.0', platform: 'darwin', paired: true, state: 'applying', stateRevision: 3,
+        displayTopologyRevision: 'topology-race', updatedAt: new Date().toISOString(), displays: [], activeOperation: 'op-race',
+      } });
+    }
+    if (path === '/operations/op-race/cancel') {
+      return response({ ok: true, requestId: 'cancel-race', data: {
+        id: 'op-race', kind: 'live', state: 'completed', createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(),
+      } });
+    }
+    throw new Error(`unexpected ${path}`);
+  } });
+  (client as unknown as { token: string | null }).token = 'a'.repeat(48);
+  const abort = new AbortController();
+  const pending = client.waitForOperation('op-race', { signal: abort.signal, intervalMs: 1000 });
+  abort.abort();
+  await assert.rejects(pending, (error: unknown) => error instanceof HelperClientError && error.code === 'cancellation_unconfirmed');
+  assert.equal(paths.includes('/operations/op-race/cancel'), true);
+});
+
+test('an interrupted upload without a remote operation ID reports an unconfirmed result', async () => {
+  const abort = new AbortController();
+  const client = new HelperClient({ storage: storage(), fetch: async () => {
+    abort.abort(); throw new DOMException('Aborted', 'AbortError');
+  } });
+  (client as unknown as { token: string | null }).token = 'test-only-upload-token';
+  await assert.rejects(client.applyLive(new Blob(['video'], { type: 'video/mp4' }), {
+    signal: abort.signal, topologyRevision: 'fixture',
+  }), (error: unknown) => error instanceof HelperClientError && error.code === 'cancellation_unconfirmed');
+});

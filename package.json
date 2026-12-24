@@ -16,6 +16,8 @@
     "generate:thumbnails": "node scripts/generate-thumbnails.mjs",
     "build:mac-helper": "node scripts/build-mac-helper.mjs",
     "package:mac-helper": "node scripts/package-mac-helper.mjs",
+    "prepare:helper-downloads": "node scripts/prepare-local-helper-downloads.mjs",
+    "verify:dock": "node scripts/verify-dock-layout.mjs",
     "pack:share": "node scripts/pack-share.mjs"
   },
   "dependencies": {

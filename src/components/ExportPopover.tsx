@@ -11,6 +11,7 @@ import {
   Square,
   X,
 } from 'lucide-react';
+import { useEffect, useState } from 'react';
 import type { EngineId } from '../data/presets';
 import {
   RESOLUTION_SPECS,
@@ -20,6 +21,7 @@ import {
 } from '../utils/exporter';
 import {
   buildDisplayTargetOptions,
+  getHelperDownloadUrl,
   shouldShowMacWallpaperTab,
   type MacWallpaperStatus,
 } from '../utils/macosWallpaper';
@@ -57,6 +59,9 @@ interface ExportPopoverProps {
   onMacControl: (action: 'pause' | 'resume' | 'stop') => void;
   onPairHelper?: () => void;
   onWakeHelper?: () => void;
+  onRefreshHelper?: () => void;
+  customDurationSec?: number | null;
+  onChangeDuration?: (seconds: number | null) => void;
   onOpenLumenNativeExport: () => void;
 }
 
@@ -93,11 +98,69 @@ export function ExportPopover({
   onMacControl,
   onPairHelper,
   onWakeHelper,
+  onRefreshHelper,
+  customDurationSec = null,
+  onChangeDuration,
   onOpenLumenNativeExport,
 }: ExportPopoverProps) {
   const macSupported = shouldShowMacWallpaperTab(macosStatus);
   const effectiveTab: ExportPopoverTab = macSupported ? activeTab : 'download';
-  const live = macSupported ? macosStatus.live : null;
+  const helperUnavailable = macosStatus.availability === 'unavailable';
+  const helperError = macosStatus.availability === 'error';
+  const safariRestricted = typeof window !== 'undefined' && window.location.protocol === 'https:' && macosStatus.platform === 'darwin' && /Safari/i.test(navigator.userAgent) && !/Chrome|Chromium|Edg|Arc/i.test(navigator.userAgent) && (helperUnavailable || helperError);
+  const helperDownloadUrl = getHelperDownloadUrl(macosStatus.platform);
+  const [localPackages, setLocalPackages] = useState<Record<string, { name: string; bytes: number; sha256: string }>>({});
+  const [downloadMessage, setDownloadMessage] = useState('测试包尚未发布；本地下载需要先准备资源。');
+  const [downloadingHelper, setDownloadingHelper] = useState(false);
+  useEffect(() => {
+    if (!isOpen) return;
+    const abort = new AbortController();
+    void fetch('/helper-downloads/manifest.json', { signal: abort.signal, cache: 'no-store' })
+      .then((r) => r.ok ? r.json() : Promise.reject(new Error('unavailable')))
+      .then((v) => {
+        const packages = v && typeof v.packages === 'object' ? v.packages : {};
+        setLocalPackages(packages);
+        if (Object.keys(packages).length) setDownloadMessage('本地测试包已准备，请确认来源后下载。');
+      })
+      .catch(() => setLocalPackages({}));
+    return () => abort.abort();
+  }, [isOpen]);
+  const canDownload = (platform: string) => {
+    const url = getHelperDownloadUrl(platform);
+    return Boolean(url && (url.startsWith('/') ? localPackages[platform] : import.meta.env.VITE_HELPER_DOWNLOADS_PUBLISHED === 'true'));
+  };
+  const downloadHelper = async (platform: string) => {
+    const url = getHelperDownloadUrl(platform);
+    if (!url || !canDownload(platform) || downloadingHelper) return;
+    setDownloadingHelper(true);
+    setDownloadMessage('正在读取小助手安装包…');
+    try {
+      const response = await fetch(url, { cache: 'no-store', signal: AbortSignal.timeout(60_000) });
+      if (!response.ok) throw new Error('下载地址尚未发布或不可达');
+      const blob = await response.blob();
+      const header = new Uint8Array(await blob.slice(0, 4).arrayBuffer());
+      if (blob.size < 1024 || header[0] !== 0x50 || header[1] !== 0x4b) throw new Error('下载内容不是有效 ZIP');
+      const expected = url.startsWith('/') ? localPackages[platform] : null;
+      if (expected && blob.size !== expected.bytes) throw new Error('安装包大小与清单不符');
+      if (expected) {
+        const digest = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', await blob.arrayBuffer())), (b) => b.toString(16).padStart(2, '0')).join('');
+        if (digest !== expected.sha256) throw new Error('安装包校验不一致，请重新准备测试包');
+      }
+      const name = platform === 'darwin' ? 'FocusLab-Wallpaper-Helper-macOS.zip' : 'FocusLab-Wallpaper-Helper-Windows-x64.zip';
+      const objectUrl = URL.createObjectURL(blob);
+      const anchor = Object.assign(document.createElement('a'), { href: objectUrl, download: name });
+      anchor.click(); setTimeout(() => URL.revokeObjectURL(objectUrl), 10_000);
+      setDownloadMessage(`已下载 ${name} · ${(blob.size / 1024 / 1024).toFixed(2)} MB`);
+    } catch (error) {
+      setDownloadMessage(`${error instanceof Error ? error.message : '浏览器无法读取下载地址'}。请检查来源与配置，或使用“下载文件”导出素材。`);
+    } finally { setDownloadingHelper(false); }
+  };
+  const selectedDisplays = macosStatus.displays.filter((display) => displayTarget === 'all' || (displayTarget === 'main' ? display.isMain : display.id === displayTarget));
+  const liveDisplays = selectedDisplays.filter((display) => display.mode === 'live' && ['running', 'paused'].includes(display.state || ''));
+  const live = macSupported ? (selectedDisplays.length ? (liveDisplays.length ? {
+    running: true, paused: liveDisplays.every((display) => display.state === 'paused'),
+    resolution: liveDisplays[0].resolution || '', presetTitle: liveDisplays[0].presetTitle || '', target: displayTarget,
+  } : null) : macosStatus.live) : null;
   const isLiveRunning = Boolean(live?.running);
   const isLivePaused = Boolean(live?.paused);
   const helperPlatformLabel = macosStatus.platform === 'win32' ? 'Windows' : 'Mac';
@@ -280,7 +343,42 @@ export function ExportPopover({
 
           {effectiveTab === 'mac' ? (
             <>
-              {!macosStatus.paired ? (
+              {helperUnavailable ? (
+                <div className="mt-3 rounded-xl border border-slate-300/20 bg-slate-400/[0.08] px-3 py-3">
+                  <div className="flex items-center gap-2 text-[12px] font-medium text-slate-100">
+                    <span className="h-2 w-2 rounded-full bg-slate-400" />
+                    未检测到本机小助手
+                  </div>
+                  <button type="button" onClick={onRefreshHelper} className="mt-1 text-[11px] text-blue-200 hover:text-white">↻ 重新检测</button>
+                  <p className="mt-1.5 text-[11px] leading-relaxed text-slate-300">
+                    先安装并打开本机小助手，再回到这里配对。本地测试包需要先准备，尚未准备时请使用“下载文件”导出素材。
+                  </p>
+                  {safariRestricted && <p className="mt-2 text-[11px] leading-relaxed text-amber-200">Safari 可能限制 HTTPS 网页直连本机。可换用 Chrome / Arc / Edge，或先下载 PNG / MP4 再用小助手的“导入壁纸文件”菜单。</p>}
+                  {helperDownloadUrl ? (
+                    <button type="button" disabled={!canDownload(macosStatus.platform) || downloadingHelper} onClick={() => void downloadHelper(macosStatus.platform)} className="mt-2 flex w-full items-center justify-center rounded-full bg-[#4F8FFF] py-2 text-[12px] font-semibold text-white disabled:opacity-50">
+                      下载 {helperPlatformLabel} 小助手
+                    </button>
+                  ) : null}
+                  <button type="button" onClick={onWakeHelper} className="mt-1.5 w-full rounded-full border border-white/[0.12] bg-white/[0.04] py-1.5 text-[11px] text-slate-300 hover:bg-white/[0.08] hover:text-white">
+                    我已安装 · 唤起小助手
+                  </button>
+                </div>
+              ) : helperError ? (
+                <div className="mt-3 rounded-xl border border-red-300/25 bg-red-400/[0.08] px-3 py-3">
+                  <div className="flex items-center gap-2 text-[12px] font-medium text-red-100">
+                    <span className="h-2 w-2 rounded-full bg-red-400" />
+                    小助手连接失败
+                  </div>
+                  <p className="mt-1.5 text-[11px] leading-relaxed text-slate-300">
+                    {macosStatus.errorCode ? `错误：${macosStatus.errorCode}。` : '请重新打开小助手后重试。'}
+                  </p>
+                  {safariRestricted && <p className="mt-2 text-[11px] leading-relaxed text-amber-200">Safari 可能限制 HTTPS 网页直连本机。可换用 Chrome / Arc / Edge，或下载 PNG / MP4 后从小助手菜单导入。</p>}
+                  <button type="button" onClick={onRefreshHelper} className="mt-1 text-[11px] text-blue-200 hover:text-white">↻ 重新检测</button>
+                  <button type="button" onClick={onWakeHelper} className="mt-2 w-full rounded-full border border-white/[0.12] bg-white/[0.04] py-1.5 text-[11px] text-slate-300 hover:bg-white/[0.08] hover:text-white">
+                    唤起小助手并重试
+                  </button>
+                </div>
+              ) : !macosStatus.paired ? (
                 <div className="mt-3 rounded-xl border border-amber-300/25 bg-amber-400/[0.08] px-3 py-3">
                   <div className="flex items-center gap-2 text-[12px] font-medium text-amber-100">
                     <span className="h-2 w-2 rounded-full bg-amber-300" />
@@ -306,7 +404,7 @@ export function ExportPopover({
                     我已安装 · 唤起小助手
                   </button>
                 </div>
-              ) : null}
+              ) : <div className="mt-3 flex items-center gap-2 text-[12px] text-emerald-200"><span className="h-2 w-2 rounded-full bg-emerald-400" />小助手已连接{isLiveRunning ? isLivePaused ? ' · 已暂停' : ' · 运行中' : ''}</div>}
               {/* Target display selector */}
               <div className="mt-3">
                 <div className="mb-1.5 text-[12px] text-slate-400">目标显示器</div>
@@ -464,7 +562,13 @@ export function ExportPopover({
             </>
           ) : (
             <>
-              {/* Auto-computed natural loop info (no manual duration picker) */}
+              <label className="mt-3 flex items-center justify-between gap-2 text-[11px] text-slate-300">
+                导出时长
+                <select aria-label="导出时长模式" disabled={isBusy} value={customDurationSec === null ? 'auto' : 'custom'} onChange={(e) => onChangeDuration?.(e.target.value === 'auto' ? null : 10)} className="rounded border border-white/10 bg-slate-900 px-2 py-1">
+                  <option value="auto">自动完整一圈</option><option value="custom">自定义 3–60 秒</option>
+                </select>
+              </label>
+              {customDurationSec !== null && <label className="mt-2 flex items-center justify-between text-[11px] text-slate-300">秒数<input aria-label="自定义导出秒数" type="number" min={3} max={60} step={1} value={customDurationSec} disabled={isBusy} onChange={(e) => { const value = Number(e.target.value); if (Number.isFinite(value)) onChangeDuration?.(Math.max(3, Math.min(60, value))); }} className="w-20 rounded border border-white/10 bg-slate-900 px-2 py-1 tabular-nums" /></label>}
               <div className="mt-3 rounded-xl border border-white/[0.08] bg-white/[0.03] px-3 py-2 text-[11.5px] text-slate-300">
                 <div className="font-mono-num flex items-center justify-between gap-2">
                   <span className="text-slate-200">
@@ -555,6 +659,14 @@ export function ExportPopover({
           )}
 
           {/* Status feedback banner */}
+          <details className="mt-3 border-t border-white/10 pt-2 text-[11px] text-slate-300">
+            <summary className="cursor-pointer">下载壁纸小助手（Mac / Windows）</summary>
+            <div className="mt-2 flex gap-2">
+              {(['darwin', 'win32'] as const).map((platform) => <button key={platform} type="button" disabled={!canDownload(platform) || downloadingHelper} onClick={() => void downloadHelper(platform)} className="flex-1 rounded-lg border border-white/15 px-2 py-1.5 disabled:opacity-40">下载 {platform === 'darwin' ? 'Mac' : 'Windows'}</button>)}
+            </div>
+            <p role="status" className="mt-2 leading-relaxed">{downloadMessage}</p>
+            <p className="mt-1 leading-relaxed">{helperPlatformLabel === 'Mac' ? '首次使用：移到“应用程序”并尝试打开；若开发者无法验证，到“系统设置 → 隐私与安全性 → 仍要打开”。本测试包未公证，请确认来源后放行。' : '首次使用：解压后双击运行；若弹出 SmartScreen，点“更多信息 → 仍要运行”。本测试包未签名，请确认来源后运行。'}</p>
+          </details>
           {statusMessage && (
             <div
               className={`mt-2.5 flex items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-[11.5px] ${

@@ -128,7 +128,7 @@ internal sealed class WallpaperService : IDisposable
 
     private async Task<OperationData> ApplyAsync(OperationData operation, WallpaperBody body, HttpRequest request, string kind, CancellationToken cancellation, string? preparedPath = null)
     {
-        string? path = null;
+        string? path = preparedPath;
         var committed = false;
         var staged = new Dictionary<string, DynamicDesktopHost>(StringComparer.OrdinalIgnoreCase);
         try

@@ -106,13 +106,14 @@ export function BottomDock({
       )}
 
       {/* Main frosted pill control dock */}
-      <div className="studio-glass flex max-w-[96vw] items-center gap-2 rounded-full px-3 py-2 sm:gap-2.5 sm:px-3.5">
-        {/* Preset navigation + Quick-picker drawer trigger */}
-        <div className="flex items-center gap-1">
+      <div data-testid="bottom-dock" className="studio-glass flex max-w-[96vw] items-center gap-2 overflow-x-auto rounded-full px-3 py-2 sm:gap-2.5 sm:px-3.5">
+        {/* Fixed navigation order: previous, next, preset title. */}
+        <div className="flex shrink-0 items-center gap-1">
           <button
             type="button"
             onClick={onPrev}
             disabled={isRecording}
+            data-testid="dock-prev"
             title={isFavoriteMode ? '上一条收藏 (←)' : '上一套预设 (←)'}
             aria-label="上一套预设"
             className="flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-full text-slate-300 transition hover:bg-white/[0.08] hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
@@ -122,18 +123,29 @@ export function BottomDock({
 
           <button
             type="button"
+            onClick={onNext}
+            disabled={isRecording}
+            data-testid="dock-next"
+            title={isFavoriteMode ? '下一条收藏 (→)' : '下一套预设 (→)'}
+            aria-label="下一套预设"
+            className="flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-full text-slate-300 transition hover:bg-white/[0.08] hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
+          >
+            <ArrowRight className="h-4 w-4" />
+          </button>
+
+          <button
+            type="button"
             onClick={onToggleDrawer}
             aria-expanded={isDrawerOpen}
-            title="展开预设与收藏快选抽屉 (P)"
-            className={`group flex min-w-[148px] max-w-[220px] cursor-pointer items-center justify-center gap-1.5 rounded-full px-2.5 py-1 text-[13px] font-medium tracking-tight transition-all duration-150 ${
+            data-testid="dock-preset"
+            title={`${displayTitle} · 展开预设与收藏快选抽屉 (P)`}
+            className={`group flex h-7 w-[204px] min-w-[204px] max-w-[204px] shrink-0 cursor-pointer items-center justify-center gap-1.5 overflow-hidden rounded-full px-2.5 py-1 text-[13px] font-medium tracking-tight transition-all duration-150 ${
               isDrawerOpen
                 ? 'bg-[#3B82F6]/25 text-white ring-1 ring-[#3B82F6]/45'
                 : 'text-slate-100 hover:bg-white/[0.07]'
             }`}
           >
-            {isFavoriteMode && (
-              <Star className="h-3 w-3 shrink-0 fill-amber-400 text-amber-300" />
-            )}
+            {isFavoriteMode && <Star className="h-3 w-3 shrink-0 fill-amber-400 text-amber-300" />}
             <span className="truncate">{displayTitle}</span>
             <ChevronUp
               className={`h-3.5 w-3.5 shrink-0 text-slate-400 transition-transform duration-200 group-hover:text-slate-200 ${
@@ -141,32 +153,22 @@ export function BottomDock({
               }`}
             />
           </button>
-
-          <button
-            type="button"
-            onClick={onNext}
-            disabled={isRecording}
-            title={isFavoriteMode ? '下一条收藏 (→)' : '下一套预设 (→)'}
-            aria-label="下一套预设"
-            className="flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-full text-slate-300 transition hover:bg-white/[0.08] hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
-          >
-            <ArrowRight className="h-4 w-4" />
-          </button>
         </div>
 
         <div className="h-4 w-px shrink-0 bg-white/[0.12]" />
 
         {/* Interactive color swatches + count stepper (- [N] +) + randomize */}
-        <div className="flex items-center gap-2">
+        <div className="flex shrink-0 items-center gap-2">
+          <div data-testid="dock-colors" className="flex h-7 w-[100px] min-w-[100px] max-w-[100px] items-center gap-1 overflow-hidden rounded-full border border-white/10 bg-white/[0.04] px-1.5">
           <div
-            className={`flex items-center ${compactDots ? '-space-x-0.5' : 'gap-1'}`}
+            className={`flex min-w-0 flex-1 items-center overflow-hidden ${compactDots ? '-space-x-1.5' : 'gap-1'}`}
             aria-label="当前主题色板"
           >
             {colors.map((hex, i) => (
               <label
                 key={`swatch-${i}`}
                 title={`点击微调色槽 ${i + 1} (${hex})`}
-                className={`relative block cursor-pointer rounded-full ring-1 ring-white/30 transition-transform duration-150 hover:z-10 hover:scale-125 ${
+                className={`relative block shrink-0 cursor-pointer rounded-full ring-1 ring-white/30 transition-transform duration-150 hover:z-10 hover:scale-125 ${
                   compactDots ? 'h-3.5 w-3.5' : 'h-4 w-4'
                 }`}
                 style={{ backgroundColor: hex }}
@@ -182,10 +184,12 @@ export function BottomDock({
               </label>
             ))}
           </div>
+          </div>
 
           {/* Color count stepper: - [N] + */}
           <div
-            className={`flex shrink-0 items-center rounded-full border px-0.5 py-0.5 ${
+            aria-label="配色数量"
+            className={`flex w-[66px] shrink-0 items-center rounded-full border px-0.5 py-0.5 ${
               isFixedCount
                 ? 'border-white/[0.06] bg-white/[0.02] text-slate-500'
                 : 'border-white/10 bg-white/[0.04] text-slate-200'
@@ -227,7 +231,7 @@ export function BottomDock({
             disabled={isRecording}
             onClick={onRandomizeColors}
             title={`按当前 ${colorCount} 色随机配色 (R)`}
-            className="flex shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-full border border-white/10 bg-white/[0.06] px-2.5 py-1 text-[12px] font-medium text-slate-200 transition hover:bg-white/[0.12] hover:text-white active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-40"
+            className="flex w-[88px] shrink-0 cursor-pointer items-center justify-center gap-1 whitespace-nowrap rounded-full border border-white/10 bg-white/[0.06] px-2.5 py-1 text-[12px] font-medium text-slate-200 transition hover:bg-white/[0.12] hover:text-white active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-40"
           >
             <Shuffle className="h-3.5 w-3.5 shrink-0 text-slate-300" />
             <span>随机配色</span>
@@ -240,7 +244,7 @@ export function BottomDock({
             aria-expanded={isImagePaletteOpen}
             aria-label="传图取色"
             title="上传、拖放或粘贴图片提取关键配色 (支持 ⌘V / Ctrl+V)"
-            className={`relative flex shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-full border px-2.5 py-1 text-[12px] font-medium transition active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-40 ${
+            className={`relative flex w-[88px] shrink-0 cursor-pointer items-center justify-center gap-1 whitespace-nowrap rounded-full border px-2.5 py-1 text-[12px] font-medium transition active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-40 ${
               isImagePaletteOpen
                 ? 'border-[#60A5FA]/50 bg-[#3B82F6]/30 text-white'
                 : 'border-white/10 bg-white/[0.06] text-slate-200 hover:bg-white/[0.12] hover:text-white'
@@ -249,7 +253,7 @@ export function BottomDock({
             <ImagePlus className="h-3.5 w-3.5 shrink-0 text-[#60A5FA]" />
             <span>传图取色</span>
             {hasReferenceImage && !isImagePaletteOpen && (
-              <span className="h-1.5 w-1.5 rounded-full bg-[#60A5FA]" />
+              <span className="absolute right-1 top-1 h-1.5 w-1.5 rounded-full bg-[#60A5FA]" />
             )}
           </button>
         </div>
@@ -259,7 +263,7 @@ export function BottomDock({
         {/* Speed slider */}
         <label className="flex shrink-0 items-center gap-1.5 whitespace-nowrap text-[12px] text-slate-400">
           <span className="select-none">速度</span>
-          <span className="font-mono-num w-7 text-slate-200">{speed.toFixed(1)}x</span>
+          <span data-testid="dock-speed-value" className="font-mono-num w-[34px] min-w-[34px] text-right tabular-nums text-slate-200">{speed.toFixed(1)}x</span>
           <input
             type="range"
             min={0.1}
@@ -279,10 +283,11 @@ export function BottomDock({
         <div className="flex shrink-0 items-center gap-1">
           <button
             type="button"
+            disabled={isRecording}
             onClick={onToggleParams}
             aria-expanded={isParamOpen}
             title="调试当前引擎的真实开源参数"
-            className={`flex shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-full border px-2.5 py-1 text-[12px] font-medium transition ${
+            className={`flex w-[64px] shrink-0 cursor-pointer items-center justify-center gap-1 whitespace-nowrap rounded-full border px-2.5 py-1 text-[12px] font-medium transition ${
               isParamOpen
                 ? 'border-[#60A5FA]/50 bg-[#3B82F6]/30 text-white'
                 : 'border-white/10 bg-white/[0.05] text-slate-200 hover:bg-white/[0.11] hover:text-white'
@@ -299,7 +304,7 @@ export function BottomDock({
             aria-pressed={isFavorited}
             aria-label={isFavorited ? '取消收藏' : '加入收藏'}
             title={isFavorited ? '已收藏，点击取消收藏' : '将当前配色与参数保存为独立收藏'}
-            className={`flex shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-full border px-2.5 py-1 text-[12px] font-medium transition disabled:cursor-not-allowed disabled:opacity-40 ${
+            className={`flex w-[76px] shrink-0 cursor-pointer items-center justify-center gap-1 whitespace-nowrap rounded-full border px-2.5 py-1 text-[12px] font-medium transition disabled:cursor-not-allowed disabled:opacity-40 ${
               isFavorited
                 ? 'border-amber-400/50 bg-amber-500/20 text-amber-100 hover:bg-amber-500/30'
                 : 'border-white/10 bg-white/[0.05] text-slate-200 hover:bg-white/[0.11] hover:text-white'
@@ -323,7 +328,7 @@ export function BottomDock({
                 ? '恢复当前壁纸出厂默认配色、色数、速度与参数（不删除收藏）'
                 : '当前已是出厂默认设置'
             }
-            className={`flex shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-full border px-2.5 py-1 text-[12px] font-medium transition ${
+            className={`flex w-[88px] shrink-0 cursor-pointer items-center justify-center gap-1 whitespace-nowrap rounded-full border px-2.5 py-1 text-[12px] font-medium transition ${
               isModified
                 ? 'border-[#7CB0FF]/35 bg-[#17335e]/70 text-blue-100 hover:bg-[#214579]'
                 : 'border-white/[0.06] bg-white/[0.025] text-slate-500'

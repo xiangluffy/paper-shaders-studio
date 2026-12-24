@@ -8,10 +8,7 @@
 
 ### macOS
 1. 解压压缩包后，双击根目录的 **`start.command`**（首次自动安装依赖并打开浏览器）。
-2. 如 macOS Gatekeeper 提示「无法验证开发者」：右键 `start.command` →「打开」，或在当前目录终端执行一次：
-   ```bash
-   xattr -dr com.apple.quarantine . && ./start.command
-   ```
+2. 若系统阻止打开，请先核实下载来源，再到“系统设置 → 隐私与安全性 → 仍要打开”按提示确认；也可在终端运行 `npm ci` 与 `npm start`。
 
 ### Windows
 - 直接双击根目录的 **`start.bat`**（自动检查 Node 版本、安装依赖并打开浏览器），或在终端运行：
@@ -28,9 +25,23 @@ npm start
 
 ### 本地助手安装与撤销
 
-- macOS：运行 `npm run package:mac-helper`，打开 `release/FocusLab 壁纸小助手.app`，然后在网页卡片完成配对。该构建是本地 ad-hoc 签名，首次打开可能需要 Finder「右键 → 打开」；退出由菜单栏完成。
-- Windows：从 `FocusLabHelper-win-x64` Actions artifact 解压 `FocusLabHelper-win-x64.zip`，双击 `FocusLabHelper.exe`（目标机需 .NET 10 Desktop Runtime）。`--register-wake` / `--unregister-wake` 只管理本助手的用户级 URI；`--revoke` 清除 DPAPI 配对令牌；`--exit` 请求运行中的助手退出。
+- macOS：`npm run package:mac-helper` 生成 `release/FocusLab-Wallpaper-Helper-macOS.zip`，内含完整 `FocusLab 壁纸小助手.app`。首次使用：将小助手移到“应用程序”并尝试打开；若提示开发者无法验证，请到“系统设置 → 隐私与安全性 → 仍要打开”，按提示确认。本测试包未公证，请仅在确认下载来源后放行。菜单栏提供手动控制、撤销全部配对与退出。
+- Windows：从本次成功 Actions run 下载 artifact，再解压内层 `FocusLab-Wallpaper-Helper-Windows-x64.zip`，双击 `FocusLabHelper.exe`。当前测试包包含 .NET 10 运行时，免装 SDK；因此体积会超过原先 2 MB 目标。首次使用：解压后双击运行；若弹出 SmartScreen 提示，点“更多信息 → 仍要运行”。本测试包未签名，请仅在确认下载来源后运行。`--register-wake` / `--unregister-wake` 只管理本助手的用户级 URI；`--revoke` 清除 DPAPI 配对令牌。
 - 任何一端都只监听 `127.0.0.1:47321`。网页关闭不停止已经运行的原生动态桌面；请在卡片或托盘/菜单栏手动停止。
+- 本地下载用被 Git 忽略的 `/helper-downloads/` 资源与清单；未准备时按钮禁用，素材导出仍可用。`VITE_HELPER_MAC_URL` / `VITE_HELPER_WIN_URL` 可覆盖下载地址，见 `.env.example`。线上默认指向 Releases 稳定文件名，但当前尚未发布；只有明确发布后才设置 `VITE_HELPER_DOWNLOADS_PUBLISHED=true` 启用远端入口。下载使用实际 GET 并验证 ZIP；本地包还验证清单大小与 SHA-256，不依赖跨源 HEAD。
+
+准备本地测试包后，必须重新构建静态站：
+
+```bash
+npm ci
+npm run package:mac-helper
+# FOCUSLAB_WINDOWS_HELPER_ZIP 指向从准确 Actions run 解出的真实 Windows ZIP
+FOCUSLAB_WINDOWS_HELPER_ZIP="./FocusLab-Wallpaper-Helper-Windows-x64.zip" npm run prepare:helper-downloads
+npm run build
+npm run preview -- --host 127.0.0.1
+```
+
+访问终端显示的 `http://127.0.0.1:4173/`，展开“下载壁纸小助手”即可下载本地包。未提供 Windows ZIP 时只启用 Mac 下载。每台机器的 `127.0.0.1:47321` 都指向该机器自己的助手，不能把 Mac 的 localhost 当作 Windows 服务地址。
 
 ---
 
@@ -39,10 +50,11 @@ npm start
 ### 1. macOS / Windows 一键设为静态 / 动态桌面壁纸（1080p & 4K）
 - 右上角「设为 Mac / Windows 壁纸」卡片只连接独立助手 `127.0.0.1:47321`，静态 `npm run preview` 与开发服务器行为一致。首次点击“配对本机小助手”后，在助手确认窗口输入 6 位码；网页令牌按 origin 保存在 `localStorage`，助手端分别使用 macOS Keychain 或 Windows DPAPI。
 - **macOS**：`FocusLab 壁纸小助手.app` 使用 AppKit + AVFoundation，动态层覆盖全 Spaces 与多显示器，关闭网页后继续运行；仅响应用户手动的暂停、继续与停止，不做遮挡/息屏/低电量自动暂停。可运行 `npm run package:mac-helper` 生成本地 ad-hoc 签名的 Universal 2 App（未 Developer ID 签名或公证）。
-- **Windows**：从本次 Actions artifact 下载框架依赖包，目标机需已有 .NET 10 Desktop Runtime；助手注册用户级 `focuslab-helper://wake`，静态壁纸调用系统接口，动态桌面宿主封装 WorkerW 与 Win11 Progman 重建路径。Windows 桌面、Explorer 重启与 RTX 硬解仍由 XZ-PC 的 Phase 3 真机验收确认。
+- **Windows**：本次 Actions 产出包含运行时的本地测试包；助手注册用户级 `focuslab-helper://wake`，静态壁纸调用系统接口，动态桌面通过 WPF 媒体窗口挂载 WorkerW / Progman。Windows Explorer、Win+D、4K DPI 与 RTX 硬解的实际兼容表现由 XZ-PC 的 Phase 3 验收确认。
 - 两端共用同一份 [protocol/focuslab-helper-v1.json](./protocol/focuslab-helper-v1.json)；错误、拓扑 revision、幂等键、250 MB MP4 限制和异步 operation 状态均按协议处理。
 
 ### 2. 免选秒数 · 按速度自动决定完整一圈 · 一键输出标准 H.264 MP4
+- 默认按速度导出完整一圈，也可在“下载文件”中选择“自定义 3–60 秒”；选择“自动完整一圈”即可恢复默认时长，仍使用单向闭环采样。
 - 切换到 **`下载文件`**（非 macOS 下为默认界面），选择 `1080p (1920×1080)` 或 `4K (3840×2160)` 后直接点击 **`一键导出完整循环 MP4`**（也可一键抓取 **4K PNG**）。
 - 完整单圈时长由当前「速度」自动决定：
   - **LUMEN (18 套)**：`clamp(原生周期 / 速度, 3s, 45s)`，原生闭合圆相位采样；
@@ -60,7 +72,7 @@ npm start
 - **Linux**：使用 **Hidamari** 导入本地 MP4 视频即可。
 
 ### 4. 配色数量控制（`- [N] +`）、传图提取关键配色、自动记忆、开源参数与收藏分享
-- **132 套真实离线 16:9 缩略图 + 悬停大图预览**：按 `P` / `K` 或点击底部预设名打开快选抽屉，直接浏览全部 132 套壁纸的真实渲染 16:9 缩略图网格（零 WebGL 上下文压力）；鼠标悬停或键盘聚焦任意卡片自动弹出防裁边高清大图预览弹窗，收藏配方还会顺手保存当前调色后的专属快照。
+- **132 套真实离线 16:9 缩略图**：按 `P` / `K` 或点击底部预设名打开快选抽屉，直接浏览全部 132 套壁纸的真实渲染 16:9 缩略图网格（零 WebGL 上下文压力）；卡片仅保留柔和边框和轻微缩放反馈，收藏配方仍保存当前调色后的专属快照。
 - **配色数量步进器**：底部控制坞 `- [N] +` 实时增减配色数（下限 `≥ 2`，上限严格对齐各着色器真实能力：Paper 最高 `10` 色、深空 `2–5` 色、LUMEN `2–4` 色、ShaderGradient `2–3` 色、双色材质锁定 `2` 色）；点击单个色点可直接拾色微调。
 - **传图 / 拖放 / 粘贴提取关键配色（100% 本地离线）**：
   - 点击底部 **`传图取色`** 按钮打开浮层选图，或**直接把图片拖进窗口**，或复制/截屏后直接 **`⌘V` / `Ctrl+V` 粘贴**，本地离线自动提取图片关键色并按当前壁纸色数 `N` 立即应用（不上传网络）；

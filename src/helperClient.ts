@@ -219,9 +219,16 @@ export class HelperClient {
     if (operationId) headers.set('X-FocusLab-Operation-Id', operationId);
     const params = new URLSearchParams({ target: options.target || 'all', presetTitle: options.presetTitle || '' });
     if (live) params.set('resolution', options.resolution ?? '4k');
-    const { data } = await this.request<HelperOperation>(`/wallpaper/${kind}?${params}`, {
-      method: 'POST', headers, body: blob, signal: options.signal,
-    }, true, 5 * 60_000);
+    let payload: HelperEnvelope<HelperOperation>;
+    try {
+      payload = await this.request<HelperOperation>(`/wallpaper/${kind}?${params}`, {
+        method: 'POST', headers, body: blob, signal: options.signal,
+      }, true, 5 * 60_000);
+    } catch (error) {
+      if (options.signal?.aborted) throw clientError('cancellation_unconfirmed', '上传已中断，尚未收到远端任务编号；请刷新小助手状态确认结果。', true);
+      throw error;
+    }
+    const { data } = payload;
     if (!validOperation(data)) throw clientError('protocol_version_unsupported', 'The desktop helper returned an invalid operation.');
     return data;
   }
@@ -266,17 +273,36 @@ export class HelperClient {
 
   async waitForOperation(id: string, options: { signal?: AbortSignal; timeoutMs?: number; intervalMs?: number } = {}): Promise<HelperOperation> {
     const deadline = Date.now() + (options.timeoutMs ?? 120_000);
-    while (Date.now() < deadline) {
-      const operation = await this.getOperation(id, options.signal);
-      if (terminalStates.has(operation.state)) return operation;
-      await new Promise<void>((resolve, reject) => {
-        const onAbort = () => { clearTimeout(timer); reject(options.signal?.reason ?? new DOMException('Aborted', 'AbortError')); };
-        const timer = setTimeout(() => { options.signal?.removeEventListener('abort', onAbort); resolve(); }, options.intervalMs ?? 250);
-        if (options.signal?.aborted) onAbort();
-        else options.signal?.addEventListener('abort', onAbort, { once: true });
-      });
+    try {
+      while (Date.now() < deadline) {
+        const operation = await this.getOperation(id, options.signal);
+        if (terminalStates.has(operation.state)) return operation;
+        await new Promise<void>((resolve, reject) => {
+          const onAbort = () => { clearTimeout(timer); reject(options.signal?.reason ?? new DOMException('Aborted', 'AbortError')); };
+          const timer = setTimeout(() => { options.signal?.removeEventListener('abort', onAbort); resolve(); }, options.intervalMs ?? 250);
+          if (options.signal?.aborted) onAbort();
+          else options.signal?.addEventListener('abort', onAbort, { once: true });
+        });
+      }
+      throw clientError('helper_timeout', 'The wallpaper operation has not finished yet. Check its status before retrying.', true);
+    } catch (error) {
+      if (options.signal?.aborted || (error instanceof DOMException && error.name === 'AbortError')) {
+        // Aborting the local render/upload must also release the helper's active operation.
+        // The cancellation request intentionally uses a fresh request signal.
+        try {
+          const result = await this.cancelOperation(id);
+          if (result.state === 'cancelled') throw clientError('operation_cancelled', '小助手已取消该任务。');
+          if (result.state === 'completed' || result.state === 'failed') {
+            throw clientError('cancellation_unconfirmed', '任务在取消确认前已结束，请刷新小助手状态后再确认结果。', true);
+          }
+          throw clientError('cancellation_unconfirmed', '已请求取消，任务仍在清理，请刷新小助手状态。', true);
+        } catch (cancelError) {
+          if (cancelError instanceof HelperClientError && ['operation_cancelled', 'cancellation_unconfirmed'].includes(cancelError.code)) throw cancelError;
+          throw clientError('cancellation_unconfirmed', '无法确认远端任务已取消，请刷新小助手状态后再重试。', true);
+        }
+      }
+      throw error;
     }
-    throw clientError('helper_timeout', 'The wallpaper operation has not finished yet. Check its status before retrying.', true);
   }
 }
 
