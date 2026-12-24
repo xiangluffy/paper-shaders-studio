@@ -130,6 +130,7 @@ internal sealed class WallpaperService : IDisposable
     {
         string? path = preparedPath;
         var committed = false;
+        var mayBeSystemReferenced = false;
         var staged = new Dictionary<string, DynamicDesktopHost>(StringComparer.OrdinalIgnoreCase);
         try
         {
@@ -143,6 +144,13 @@ internal sealed class WallpaperService : IDisposable
                 {
                     cancellation.ThrowIfCancellationRequested();
                     var host = new DynamicDesktopHost(); staged[display.Info.Id] = host;
+                    host.PlaybackFailed += () => _ = Task.Run(() => {
+                        lock (_gate)
+                        {
+                            if (_assignments.TryGetValue(display.Info.Id, out var current) && current.LiveOperation == operation.Id)
+                            { current.Host?.Dispose(); _assignments[display.Info.Id] = current with { Host = null, State = "error", Error = "The native video decoder failed" }; Changed(); }
+                        }
+                    });
                     if (!host.Attach(path, display, NormalizeResolution(body.Resolution)))
                         throw new OperationException("invalid_media", "The native player could not open and mount this MP4");
                 }
@@ -155,8 +163,12 @@ internal sealed class WallpaperService : IDisposable
                 if (kind == "fallback") ValidateFallbackParent(request.Headers["X-FocusLab-Operation-Id"].FirstOrDefault(), body.DisplayId ?? body.Target);
                 if (kind == "live" && staged.Values.Any(host => !host.Reveal()))
                     throw new OperationException("helper_error", "A staged desktop window could not be revealed");
-                if (kind != "live" && !DesktopWallpaperService.TrySetTargets(path, targets))
-                    throw new OperationException("helper_error", "Windows rejected a selected display wallpaper");
+                if (kind != "live")
+                {
+                    mayBeSystemReferenced = true;
+                    if (!DesktopWallpaperService.TrySetTargets(path, targets))
+                        throw new OperationException("helper_error", "Windows rejected a selected display wallpaper; the validated image is retained for recovery");
+                }
                 foreach (var display in targets)
                 {
                     _assignments.TryGetValue(display.Info.Id, out var old);
@@ -183,7 +195,7 @@ internal sealed class WallpaperService : IDisposable
         finally
         {
             foreach (var host in staged.Values) host.Dispose();
-            if (!committed && path is not null) TryDelete(path);
+            if (!committed && !mayBeSystemReferenced && path is not null) TryDelete(path);
             lock (_gate)
             {
                 if (_activeOperation == operation.Id) _activeOperation = null;

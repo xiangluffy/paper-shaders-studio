@@ -32,6 +32,8 @@ internal sealed class DynamicDesktopHost : IDisposable
     private string? _mediaPath;
     private DisplayService.DisplayMonitor? _monitor;
     private bool _disposed;
+    private bool _manuallyPaused;
+    public event Action? PlaybackFailed;
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern IntPtr FindWindow(string? className, string? windowName);
     [DllImport("user32.dll")] private static extern IntPtr FindWindowEx(IntPtr parent, IntPtr childAfter, string? className, string? windowName);
@@ -89,13 +91,13 @@ internal sealed class DynamicDesktopHost : IDisposable
                         opened.Set();
                     } catch (ObjectDisposedException) { }
                 };
-                _media.MediaFailed += (_, _) => { try { failed.Set(); opened.Set(); } catch (ObjectDisposedException) { } };
+                _media.MediaFailed += (_, _) => { try { failed.Set(); opened.Set(); } catch (ObjectDisposedException) { } PlaybackFailed?.Invoke(); };
                 _media.MediaEnded += (_, _) =>
                 {
                     if (_media is not null)
                     {
                         _media.Position = TimeSpan.Zero;
-                        _media.Play();
+                        if (!_manuallyPaused) _media.Play();
                     }
                 };
                 _window = new Window
@@ -147,8 +149,8 @@ internal sealed class DynamicDesktopHost : IDisposable
         return IsAttached;
     }
 
-    public bool Pause() => DispatchMedia(media => media.Pause());
-    public bool Resume() => DispatchMedia(media => media.Play());
+    public bool Pause() => DispatchMedia(media => { _manuallyPaused = true; media.Pause(); });
+    public bool Resume() => DispatchMedia(media => { _manuallyPaused = false; media.Play(); });
     public bool Stop() => DispatchMedia(media => media.Stop());
     public bool Reveal()
     {
