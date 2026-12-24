@@ -8,7 +8,7 @@ internal static class WakeRegistration
 
     internal static bool IsPureWake(string value) => Uri.TryCreate(value, UriKind.Absolute, out var uri) &&
         uri.Scheme == Scheme && uri.Host == "wake" && string.IsNullOrEmpty(uri.UserInfo) &&
-        uri.Port == -1 && string.IsNullOrEmpty(uri.AbsolutePath) && string.IsNullOrEmpty(uri.Query) && string.IsNullOrEmpty(uri.Fragment);
+        uri.Port == -1 && uri.AbsolutePath is "" or "/" && string.IsNullOrEmpty(uri.Query) && string.IsNullOrEmpty(uri.Fragment);
 
     public static void Register()
     {

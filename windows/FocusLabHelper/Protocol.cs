@@ -34,6 +34,7 @@ internal static class Protocol
         if (uri.Scheme != "http" || !explicitPort || uri.Port is < 1 or > 65535 ||
             !string.IsNullOrEmpty(uri.UserInfo) || uri.AbsolutePath != "/" ||
             !string.IsNullOrEmpty(uri.Query) || !string.IsNullOrEmpty(uri.Fragment)) return false;
+        if (origin.EndsWith('/') || origin.Contains('@')) return false;
         return uri.Host.Equals("127.0.0.1", StringComparison.OrdinalIgnoreCase) ||
             uri.Host.Equals("localhost", StringComparison.OrdinalIgnoreCase);
     }

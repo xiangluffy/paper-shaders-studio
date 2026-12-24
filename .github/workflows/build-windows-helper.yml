@@ -30,6 +30,8 @@ jobs:
         run: dotnet build windows/FocusLabHelper/FocusLabHelper.csproj --configuration Release --no-restore
       - name: Protocol validation
         run: dotnet run --project windows/FocusLabHelper/FocusLabHelper.csproj --configuration Release --no-build -- --self-test
+      - name: Actual HTTP service validation
+        run: dotnet run --project windows/FocusLabHelper/FocusLabHelper.csproj --configuration Release --no-build -- --service-self-test
       - name: Publish self-contained x64 helper
         shell: pwsh
         run: |
@@ -50,13 +52,15 @@ jobs:
           --register-wake once to register only the per-user focuslab-helper://wake URI
           (no Startup folder or Run key is created). Run FocusLabHelper.exe --unregister-wake
           to remove that URI registration, or --revoke to remove the DPAPI pairing token
-          and URI registration. Close the helper with Ctrl+C in its console (or terminate
-          its process from Task Manager); wallpaper stop/pause/resume controls are exposed
-          only through the authenticated protocol. Pair from the FocusLab web app; tokens
+          and URI registration. The tray menu provides pause/resume/stop, revoke-all, and exit;
+          closing the console also exits. Pair from the FocusLab web app; tokens
           are protected with Windows DPAPI and are never placed in URLs or logs.
 
           This self-contained CI build is unsigned. Windows desktop, Explorer recovery,
           and RTX hardware decode verification remain Phase 3 Ace tests on XZ-PC.
+
+          首次使用：解压后双击运行；若弹出SmartScreen提示，点“更多信息 → 仍要运行”。
+          本测试包未签名，请仅在确认下载来源后运行。
           '@ | Set-Content artifacts/win-x64/INSTALL.txt -Encoding UTF8
           New-Item -ItemType Directory -Force staging | Out-Null
           Compress-Archive -Path artifacts/win-x64/* -DestinationPath staging/FocusLab-Wallpaper-Helper-Windows-x64.zip -Force

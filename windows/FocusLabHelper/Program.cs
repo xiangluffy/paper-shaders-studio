@@ -48,9 +48,10 @@ internal static class Program
             if (await WakeRegistration.WakeExistingAsync(CancellationToken.None)) return;
         }
 
-        WakeRegistration.Register();
-        DisplayService.ConfigureDpiAwareness();
-        var builder = WebApplication.CreateBuilder(args);
+        var serviceTest = args.Contains("--service-self-test");
+        var serviceDirectory = serviceTest ? Path.Combine(Path.GetTempPath(), "focuslab-http-test-" + Guid.NewGuid().ToString("N")) : null;
+        if (!serviceTest) { WakeRegistration.Register(); DisplayService.ConfigureDpiAwareness(); }
+        var builder = WebApplication.CreateBuilder(args.Where(a => a != "--service-self-test").ToArray());
         builder.WebHost.UseKestrel(options =>
         {
             options.Listen(IPAddress.Parse(Protocol.Host), Protocol.Port);
@@ -59,9 +60,16 @@ internal static class Program
         builder.Services.AddSingleton<TokenStore>();
         builder.Services.AddSingleton<DisplayService>();
         builder.Services.AddSingleton<WallpaperService>();
+        if (serviceDirectory is not null)
+        {
+            var displays = new DisplayService(() => new[] { new DisplayService.DisplayMonitor(new DisplayInfo("fixture", "Test display", 1920, 1080, 1, true), 0, 0, 1920, 1080) });
+            builder.Services.AddSingleton(new TokenStore(Path.Combine(serviceDirectory, "pairing")));
+            builder.Services.AddSingleton(displays);
+            builder.Services.AddSingleton(new WallpaperService(displays, Path.Combine(serviceDirectory, "media")));
+        }
         builder.Services.Configure<FormOptions>(options => options.MultipartBodyLengthLimit = Protocol.LiveMaxBytes);
         var app = builder.Build();
-        using var tray = new HelperTray(app.Services.GetRequiredService<WallpaperService>(),
+        using var tray = serviceTest ? null : new HelperTray(app.Services.GetRequiredService<WallpaperService>(),
             app.Services.GetRequiredService<TokenStore>(), app.Lifetime.StopApplication);
         app.Lifetime.ApplicationStopping.Register(() => app.Services.GetRequiredService<WallpaperService>().Dispose());
 
@@ -116,7 +124,7 @@ internal static class Program
             }
             var origin = context.Request.Headers["Origin"].FirstOrDefault() ?? "native-local";
             var challenge = tokens.CreatePairing(origin);
-            tray.ShowPairing(origin, challenge.Code);
+            tray?.ShowPairing(origin, challenge.Code);
             await WriteEnvelope(context, new PairRequestData(challenge.PairingId, challenge.ExpiresAt));
         });
 
@@ -209,7 +217,13 @@ internal static class Program
 
         try
         {
-            await app.RunAsync();
+            if (serviceTest)
+            {
+                await app.StartAsync();
+                try { await HttpSelfTest.Run(app.Services.GetRequiredService<TokenStore>()); }
+                finally { await app.StopAsync(); if (serviceDirectory is not null) Directory.Delete(serviceDirectory, true); }
+            }
+            else await app.RunAsync();
         }
         catch (IOException ex) when (ex.Message.Contains("address", StringComparison.OrdinalIgnoreCase) ||
                                     ex.Message.Contains("in use", StringComparison.OrdinalIgnoreCase))
@@ -223,6 +237,9 @@ internal static class Program
         string kind)
     {
         if (!await Authorize(context, tokens)) return;
+        var mime = context.Request.ContentType?.Split(';')[0].Trim().ToLowerInvariant();
+        if (mime != (kind == "live" ? "video/mp4" : "image/png"))
+        { await WriteError(context, "invalid_media", "Raw PNG or MP4 with its exact MIME is required", 415, false); return; }
         WallpaperBody? body;
         try { body = await ReadWallpaperBody(context); }
         catch (JsonException)
