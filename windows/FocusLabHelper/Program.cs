@@ -75,6 +75,7 @@ internal static class Program
 
         app.Use(async (context, next) =>
         {
+            context.Response.Headers["X-FocusLab-Protocol"] = Protocol.Version;
             var origin = context.Request.Headers["Origin"].FirstOrDefault();
             if (!Protocol.IsValidHost(context.Request))
             {
@@ -104,6 +105,9 @@ internal static class Program
                 context.Response.StatusCode = StatusCodes.Status204NoContent;
                 return;
             }
+            if (context.Request.ContentType?.Contains("json", StringComparison.OrdinalIgnoreCase) == true &&
+                (context.Request.ContentLength is null || context.Request.ContentLength > 8192))
+            { await WriteError(context, "payload_too_large", "JSON requests require a Content-Length of at most 8192 bytes", 413, false); return; }
             await next();
         });
 
@@ -293,12 +297,7 @@ internal static class Program
             context.RequestAborted, wallpaper.TokenFor(operation.Id));
         linkedCancellation.CancelAfter(TimeSpan.FromMinutes(2));
         var cancellation = linkedCancellation.Token;
-        operation = kind switch
-        {
-            "static" => await wallpaper.ApplyStaticAsync(operation, body, context.Request, cancellation),
-            "live" => await wallpaper.ApplyLiveAsync(operation, body, context.Request, cancellation),
-            _ => await wallpaper.ApplyFallbackFrameAsync(operation, body, context.Request, cancellation)
-        };
+        operation = await wallpaper.UploadAndQueueAsync(operation, body, context.Request, kind, cancellation);
         if (operation.State == "failed")
         {
             var code = wallpaper.ErrorCode(operation.Id) ?? "helper_error";
@@ -307,6 +306,7 @@ internal static class Program
                 code == "display_topology_changed", operation.Id, operation.Id);
             return;
         }
+        context.Response.StatusCode = StatusCodes.Status202Accepted;
         await WriteEnvelope(context, operation, operation.Id);
     }
 

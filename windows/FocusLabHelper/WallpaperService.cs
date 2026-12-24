@@ -103,7 +103,30 @@ internal sealed class WallpaperService : IDisposable
     public Task<OperationData> ApplyLiveAsync(OperationData op, WallpaperBody body, HttpRequest request, CancellationToken token) => ApplyAsync(op, body, request, "live", token);
     public Task<OperationData> ApplyFallbackFrameAsync(OperationData op, WallpaperBody body, HttpRequest request, CancellationToken token) => ApplyAsync(op, body, request, "fallback", token);
 
-    private async Task<OperationData> ApplyAsync(OperationData operation, WallpaperBody body, HttpRequest request, string kind, CancellationToken cancellation)
+    public async Task<OperationData> UploadAndQueueAsync(OperationData operation, WallpaperBody body, HttpRequest request, string kind, CancellationToken uploadCancellation)
+    {
+        string path;
+        try { path = await SaveMediaAsync(body, request, kind, uploadCancellation); }
+        catch (Exception ex)
+        {
+            lock (_gate)
+            {
+                _operationErrorCodes[operation.Id] = ex is OperationException error ? error.Code : "helper_error";
+                var result = UpdateOperation(operation.Id, ex is OperationCanceledException ? "cancelled" : "failed", ex.Message);
+                if (_activeOperation == operation.Id) _activeOperation = null;
+                _targets.Remove(operation.Id);
+                if (_operationCancellation.TryRemove(operation.Id, out var source)) source.Dispose();
+                return result;
+            }
+        }
+        var context = new DefaultHttpContext();
+        context.Request.Headers["X-FocusLab-Operation-Id"] = request.Headers["X-FocusLab-Operation-Id"];
+        var operationToken = TokenFor(operation.Id);
+        _ = Task.Run(() => ApplyAsync(operation, body, context.Request, kind, operationToken, path));
+        return GetOperation(operation.Id)!;
+    }
+
+    private async Task<OperationData> ApplyAsync(OperationData operation, WallpaperBody body, HttpRequest request, string kind, CancellationToken cancellation, string? preparedPath = null)
     {
         string? path = null;
         var committed = false;
@@ -111,7 +134,7 @@ internal sealed class WallpaperService : IDisposable
         try
         {
             if (body.Resolution is not (null or "1080p" or "4k")) throw new OperationException("invalid_media", "Resolution must be 1080p or 4k");
-            path = await SaveMediaAsync(body, request, kind, cancellation);
+            path = preparedPath ?? await SaveMediaAsync(body, request, kind, cancellation);
             DisplayService.DisplayMonitor[] targets;
             lock (_gate) { targets = CheckReady(operation, cancellation); UpdateOperation(operation.Id, "applying"); }
             if (kind == "live")
