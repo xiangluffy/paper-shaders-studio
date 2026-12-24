@@ -1,0 +1,10 @@
+{
+  "name": "draco3d",
+  "version": "1.5.9",
+  "license": "Apache-2.0",
+  "author": "Google Draco Team",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/google/draco.git"
+  }
+}

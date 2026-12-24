@@ -1,0 +1,373 @@
+import {
+  ArrowLeft,
+  ArrowRight,
+  ChevronUp,
+  ImagePlus,
+  Maximize2,
+  Minimize2,
+  Minus,
+  Pause,
+  Play,
+  Plus,
+  RotateCcw,
+  Shuffle,
+  SlidersHorizontal,
+  Star,
+} from 'lucide-react';
+import type { WallpaperPreset } from '../data/presets';
+
+interface BottomDockProps {
+  preset: WallpaperPreset;
+  displayTitle: string;
+  isFavoriteMode: boolean;
+  isFavorited: boolean;
+  colors: string[];
+  colorCount: number;
+  speed: number;
+  isPlaying: boolean;
+  isFullscreen: boolean;
+  isDrawerOpen: boolean;
+  isParamOpen: boolean;
+  isImagePaletteOpen: boolean;
+  hasReferenceImage: boolean;
+  isModified: boolean;
+  isRecording: boolean;
+  toastText: string | null;
+  visible: boolean;
+  onPrev: () => void;
+  onNext: () => void;
+  onToggleDrawer: () => void;
+  onToggleParams: () => void;
+  onToggleImagePalette: () => void;
+  onSaveFavorite: () => void;
+  onChangeColorCount: (nextCount: number) => void;
+  onChangeSingleColor: (index: number, hex: string) => void;
+  onRandomizeColors: () => void;
+  onChangeSpeed: (speed: number) => void;
+  onTogglePlay: () => void;
+  onToggleFullscreen: () => void;
+  onResetDefaults: () => void;
+}
+
+export function BottomDock({
+  preset,
+  displayTitle,
+  isFavoriteMode,
+  isFavorited,
+  colors,
+  colorCount,
+  speed,
+  isPlaying,
+  isFullscreen,
+  isDrawerOpen,
+  isParamOpen,
+  isImagePaletteOpen,
+  hasReferenceImage,
+  isModified,
+  isRecording,
+  toastText,
+  visible,
+  onPrev,
+  onNext,
+  onToggleDrawer,
+  onToggleParams,
+  onToggleImagePalette,
+  onSaveFavorite,
+  onChangeColorCount,
+  onChangeSingleColor,
+  onRandomizeColors,
+  onChangeSpeed,
+  onTogglePlay,
+  onToggleFullscreen,
+  onResetDefaults,
+}: BottomDockProps) {
+  const cap = preset.colorCapability;
+  const isFixedCount = Boolean(cap.fixed) || cap.min === cap.max;
+  const canDec = !isFixedCount && colorCount > cap.min && !isRecording;
+  const canInc = !isFixedCount && colorCount < cap.max && !isRecording;
+  const compactDots = colors.length > 5;
+
+  return (
+    <div
+      className={`fixed bottom-7 left-1/2 z-40 flex -translate-x-1/2 flex-col items-center gap-2 transition-all duration-300 ${
+        visible
+          ? 'translate-y-0 opacity-100'
+          : 'translate-y-2 pointer-events-none opacity-0'
+      }`}
+    >
+      {/* Subtle transient feedback toast (avoid overlapping drawer or image popover) */}
+      {toastText && !isDrawerOpen && !isImagePaletteOpen && (
+        <div
+          role="status"
+          className="studio-glass rounded-full border-[#60A5FA]/35 px-3.5 py-1 text-[12px] font-medium text-blue-100"
+        >
+          {toastText}
+        </div>
+      )}
+
+      {/* Main frosted pill control dock */}
+      <div className="studio-glass flex max-w-[96vw] items-center gap-2 rounded-full px-3 py-2 sm:gap-2.5 sm:px-3.5">
+        {/* Preset navigation + Quick-picker drawer trigger */}
+        <div className="flex items-center gap-1">
+          <button
+            type="button"
+            onClick={onPrev}
+            disabled={isRecording}
+            title={isFavoriteMode ? '上一条收藏 (←)' : '上一套预设 (←)'}
+            aria-label="上一套预设"
+            className="flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-full text-slate-300 transition hover:bg-white/[0.08] hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
+          >
+            <ArrowLeft className="h-4 w-4" />
+          </button>
+
+          <button
+            type="button"
+            onClick={onToggleDrawer}
+            aria-expanded={isDrawerOpen}
+            title="展开预设与收藏快选抽屉 (P)"
+            className={`group flex min-w-[148px] max-w-[220px] cursor-pointer items-center justify-center gap-1.5 rounded-full px-2.5 py-1 text-[13px] font-medium tracking-tight transition-all duration-150 ${
+              isDrawerOpen
+                ? 'bg-[#3B82F6]/25 text-white ring-1 ring-[#3B82F6]/45'
+                : 'text-slate-100 hover:bg-white/[0.07]'
+            }`}
+          >
+            {isFavoriteMode && (
+              <Star className="h-3 w-3 shrink-0 fill-amber-400 text-amber-300" />
+            )}
+            <span className="truncate">{displayTitle}</span>
+            <ChevronUp
+              className={`h-3.5 w-3.5 shrink-0 text-slate-400 transition-transform duration-200 group-hover:text-slate-200 ${
+                isDrawerOpen ? 'rotate-180 text-[#60A5FA]' : ''
+              }`}
+            />
+          </button>
+
+          <button
+            type="button"
+            onClick={onNext}
+            disabled={isRecording}
+            title={isFavoriteMode ? '下一条收藏 (→)' : '下一套预设 (→)'}
+            aria-label="下一套预设"
+            className="flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-full text-slate-300 transition hover:bg-white/[0.08] hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
+          >
+            <ArrowRight className="h-4 w-4" />
+          </button>
+        </div>
+
+        <div className="h-4 w-px shrink-0 bg-white/[0.12]" />
+
+        {/* Interactive color swatches + count stepper (- [N] +) + randomize */}
+        <div className="flex items-center gap-2">
+          <div
+            className={`flex items-center ${compactDots ? '-space-x-0.5' : 'gap-1'}`}
+            aria-label="当前主题色板"
+          >
+            {colors.map((hex, i) => (
+              <label
+                key={`swatch-${i}`}
+                title={`点击微调色槽 ${i + 1} (${hex})`}
+                className={`relative block cursor-pointer rounded-full ring-1 ring-white/30 transition-transform duration-150 hover:z-10 hover:scale-125 ${
+                  compactDots ? 'h-3.5 w-3.5' : 'h-4 w-4'
+                }`}
+                style={{ backgroundColor: hex }}
+              >
+                <input
+                  type="color"
+                  value={/^#[0-9a-f]{6}$/i.test(hex) ? hex : '#3b82f6'}
+                  disabled={isRecording}
+                  aria-label={`微调第 ${i + 1} 个颜色`}
+                  onChange={(e) => onChangeSingleColor(i, e.target.value)}
+                  className="sr-only"
+                />
+              </label>
+            ))}
+          </div>
+
+          {/* Color count stepper: - [N] + */}
+          <div
+            className={`flex shrink-0 items-center rounded-full border px-0.5 py-0.5 ${
+              isFixedCount
+                ? 'border-white/[0.06] bg-white/[0.02] text-slate-500'
+                : 'border-white/10 bg-white/[0.04] text-slate-200'
+            }`}
+            title={
+              isFixedCount
+                ? `该着色器固定为 ${cap.max} 色（前景 + 背景）`
+                : `调整配色数量 (${cap.min}–${cap.max} 色)`
+            }
+          >
+            <button
+              type="button"
+              disabled={!canDec}
+              onClick={() => onChangeColorCount(colorCount - 1)}
+              aria-label="减少配色数量"
+              className="flex h-5 w-5 cursor-pointer items-center justify-center rounded-full text-slate-300 transition hover:bg-white/10 hover:text-white disabled:cursor-not-allowed disabled:opacity-35"
+            >
+              <Minus className="h-3 w-3" />
+            </button>
+            <span
+              aria-label="当前配色数量"
+              className="font-mono-num min-w-[20px] text-center text-[11.5px] font-medium select-none"
+            >
+              {colorCount}
+            </span>
+            <button
+              type="button"
+              disabled={!canInc}
+              onClick={() => onChangeColorCount(colorCount + 1)}
+              aria-label="增加配色数量"
+              className="flex h-5 w-5 cursor-pointer items-center justify-center rounded-full text-slate-300 transition hover:bg-white/10 hover:text-white disabled:cursor-not-allowed disabled:opacity-35"
+            >
+              <Plus className="h-3 w-3" />
+            </button>
+          </div>
+
+          <button
+            type="button"
+            disabled={isRecording}
+            onClick={onRandomizeColors}
+            title={`按当前 ${colorCount} 色随机配色 (R)`}
+            className="flex shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-full border border-white/10 bg-white/[0.06] px-2.5 py-1 text-[12px] font-medium text-slate-200 transition hover:bg-white/[0.12] hover:text-white active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-40"
+          >
+            <Shuffle className="h-3.5 w-3.5 shrink-0 text-slate-300" />
+            <span>随机配色</span>
+          </button>
+
+          <button
+            type="button"
+            disabled={isRecording}
+            onClick={onToggleImagePalette}
+            aria-expanded={isImagePaletteOpen}
+            aria-label="传图取色"
+            title="上传、拖放或粘贴图片提取关键配色 (支持 ⌘V / Ctrl+V)"
+            className={`relative flex shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-full border px-2.5 py-1 text-[12px] font-medium transition active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-40 ${
+              isImagePaletteOpen
+                ? 'border-[#60A5FA]/50 bg-[#3B82F6]/30 text-white'
+                : 'border-white/10 bg-white/[0.06] text-slate-200 hover:bg-white/[0.12] hover:text-white'
+            }`}
+          >
+            <ImagePlus className="h-3.5 w-3.5 shrink-0 text-[#60A5FA]" />
+            <span>传图取色</span>
+            {hasReferenceImage && !isImagePaletteOpen && (
+              <span className="h-1.5 w-1.5 rounded-full bg-[#60A5FA]" />
+            )}
+          </button>
+        </div>
+
+        <div className="h-4 w-px shrink-0 bg-white/[0.12]" />
+
+        {/* Speed slider */}
+        <label className="flex shrink-0 items-center gap-1.5 whitespace-nowrap text-[12px] text-slate-400">
+          <span className="select-none">速度</span>
+          <span className="font-mono-num w-7 text-slate-200">{speed.toFixed(1)}x</span>
+          <input
+            type="range"
+            min={0.1}
+            max={2.0}
+            step={0.1}
+            value={speed}
+            disabled={isRecording}
+            aria-label="动画速度"
+            onChange={(e) => onChangeSpeed(parseFloat(e.target.value))}
+            className="studio-slider w-16 disabled:cursor-not-allowed disabled:opacity-50"
+          />
+        </label>
+
+        <div className="h-4 w-px shrink-0 bg-white/[0.12]" />
+
+        {/* Params, Favorite, Restore default, Play/Pause, Fullscreen */}
+        <div className="flex shrink-0 items-center gap-1">
+          <button
+            type="button"
+            onClick={onToggleParams}
+            aria-expanded={isParamOpen}
+            title="调试当前引擎的真实开源参数"
+            className={`flex shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-full border px-2.5 py-1 text-[12px] font-medium transition ${
+              isParamOpen
+                ? 'border-[#60A5FA]/50 bg-[#3B82F6]/30 text-white'
+                : 'border-white/10 bg-white/[0.05] text-slate-200 hover:bg-white/[0.11] hover:text-white'
+            }`}
+          >
+            <SlidersHorizontal className="h-3.5 w-3.5 shrink-0" />
+            <span>参数</span>
+          </button>
+
+          <button
+            type="button"
+            disabled={isRecording}
+            onClick={onSaveFavorite}
+            aria-pressed={isFavorited}
+            aria-label={isFavorited ? '取消收藏' : '加入收藏'}
+            title={isFavorited ? '已收藏，点击取消收藏' : '将当前配色与参数保存为独立收藏'}
+            className={`flex shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-full border px-2.5 py-1 text-[12px] font-medium transition disabled:cursor-not-allowed disabled:opacity-40 ${
+              isFavorited
+                ? 'border-amber-400/50 bg-amber-500/20 text-amber-100 hover:bg-amber-500/30'
+                : 'border-white/10 bg-white/[0.05] text-slate-200 hover:bg-white/[0.11] hover:text-white'
+            }`}
+          >
+            <Star
+              className={`h-3.5 w-3.5 shrink-0 ${
+                isFavorited ? 'fill-amber-400 text-amber-300' : 'text-amber-300/90'
+              }`}
+            />
+            <span>{isFavorited ? '已收藏' : '收藏'}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={onResetDefaults}
+            disabled={!isModified || isRecording}
+            aria-label="恢复默认设置"
+            title={
+              isModified
+                ? '恢复当前壁纸出厂默认配色、色数、速度与参数（不删除收藏）'
+                : '当前已是出厂默认设置'
+            }
+            className={`flex shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-full border px-2.5 py-1 text-[12px] font-medium transition ${
+              isModified
+                ? 'border-[#7CB0FF]/35 bg-[#17335e]/70 text-blue-100 hover:bg-[#214579]'
+                : 'border-white/[0.06] bg-white/[0.025] text-slate-500'
+            } disabled:cursor-not-allowed disabled:opacity-55`}
+          >
+            <RotateCcw className="h-3.5 w-3.5 shrink-0" />
+            <span>恢复默认</span>
+          </button>
+
+          <button
+            type="button"
+            disabled={isRecording}
+            onClick={onTogglePlay}
+            title={isPlaying ? '暂停渲染 (Space)' : '继续播放 (Space)'}
+            aria-label={isPlaying ? '暂停' : '播放'}
+            className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-full text-slate-200 transition hover:bg-white/[0.09] hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
+          >
+            {isPlaying ? (
+              <Pause className="h-3.5 w-3.5" />
+            ) : (
+              <Play className="h-3.5 w-3.5 translate-x-[0.5px]" />
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={onToggleFullscreen}
+            title={isFullscreen ? '退出全屏 (F)' : '进入全屏 (F)'}
+            aria-label={isFullscreen ? '退出全屏' : '进入全屏'}
+            className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-full text-slate-200 transition hover:bg-white/[0.09] hover:text-white"
+          >
+            {isFullscreen ? (
+              <Minimize2 className="h-3.5 w-3.5" />
+            ) : (
+              <Maximize2 className="h-3.5 w-3.5" />
+            )}
+          </button>
+        </div>
+      </div>
+
+      {/* Ultra-subtle keyboard hint */}
+      <p className="select-none text-[11px] tracking-wide text-slate-400/75 drop-shadow-[0_1px_4px_rgba(0,0,0,0.65)]">
+        鼠标静置 3 秒自动隐藏 · P 快选抽屉 · ←/→ 切预设 · R 随机配色 · Space 暂停 · F 全屏
+      </p>
+    </div>
+  );
+}

@@ -1,0 +1,24 @@
+# Dependencies & build output
+node_modules/
+dist/
+
+# Local runtime, verification & share packages
+.studio-runtime/
+Evidence/
+release/
+DESIGN_PLAN.md
+
+# Exported media & archives
+*.zip
+*.mp4
+*.webm
+deskcanvas-*.png
+
+# OS & editor junk
+.DS_Store
+Thumbs.db
+Desktop.ini
+*.log
+.env
+.env.*
+!.env.example

@@ -1,0 +1,1665 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { BottomDock } from './components/BottomDock';
+import { ExportPopover, type ExportPopoverTab } from './components/ExportPopover';
+import { ImagePalettePopover } from './components/ImagePalettePopover';
+import { ParamInspector } from './components/ParamInspector';
+import { PresetDrawer, type DrawerFilterTab } from './components/PresetDrawer';
+import { TopBar } from './components/TopBar';
+import { WallpaperStage, type WallpaperStageHandle } from './components/WallpaperStage';
+import { ImagePlus } from 'lucide-react';
+import {
+  analyzeImageFile,
+  applyImagePaletteWithCapability,
+  type ImagePaletteAnalysis,
+  type ImagePaletteMode,
+} from './utils/imagePalette';
+import {
+  ALL_PRESETS,
+  ENGINE_META,
+  PRESET_BY_ID,
+  PRESET_INDEX_BY_ID,
+  generateHarmoniousPalette,
+  resizePalette,
+  type EngineId,
+  type LumenPreset,
+} from './data/presets';
+import {
+  capturePngFrame,
+  computeLoopCycleDuration,
+  startLoopVideoRecording,
+  triggerDownload,
+  type ExportProgress,
+  type ExportResolution,
+  type VideoRecorderController,
+} from './utils/exporter';
+import { createExportSource } from './utils/render-source';
+import {
+  UNSUPPORTED_MAC_STATUS,
+  fetchMacWallpaperStatus,
+  sendMacWallpaperControl,
+  uploadMacLiveWallpaper,
+  uploadMacStaticWallpaper,
+  type MacWallpaperStatus,
+} from './utils/macosWallpaper';
+import { isolatesCanvasShortcuts } from './utils/shortcuts';
+import {
+  deleteFavoriteRecipe,
+  duplicateFavoriteRecipe,
+  exportFavoritesJson,
+  findMatchingFavorite,
+  getDefaultTuningState,
+  importFavoritesJson,
+  isTuningStateModified,
+  loadStudioStorage,
+  renameFavoriteRecipe,
+  resetAllPresetsTuning,
+  resetFavoriteRecipeToDefault,
+  resetPresetTuning,
+  saveStudioStorage,
+  toggleFavoriteRecipe,
+  updateFavoriteRecipeState,
+  updatePresetTuning,
+  type StudioStorageV2,
+  type WallpaperTuningState,
+} from './utils/storage';
+
+const HUD_IDLE_MS = 3000;
+
+export default function App() {
+  const stageRef = useRef<WallpaperStageHandle | null>(null);
+  const idleTimerRef = useRef<number | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
+  const recorderRef = useRef<VideoRecorderController | null>(null);
+
+  // Full V2 persisted store (auto-remembers all 126 presets' last tuning + independent favorites + session)
+  const [store, setStore] = useState<StudioStorageV2>(() => loadStudioStorage());
+
+  // Persist every store update silently to localStorage
+  useEffect(() => {
+    saveStudioStorage(store);
+  }, [store]);
+
+  const { viewMode, activePresetId, activeFavoriteId, resolution } = store.session;
+
+  const activeFavorite = useMemo(
+    () =>
+      viewMode === 'favorites'
+        ? store.favorites.find((f) => f.id === activeFavoriteId) ?? store.favorites[0] ?? null
+        : null,
+    [viewMode, store.favorites, activeFavoriteId]
+  );
+
+  const effectiveViewMode: 'preset' | 'favorites' = activeFavorite ? 'favorites' : 'preset';
+
+  const preset = useMemo(() => {
+    const id = activeFavorite ? activeFavorite.presetId : activePresetId;
+    return PRESET_BY_ID[id] ?? ALL_PRESETS[0];
+  }, [activeFavorite, activePresetId]);
+
+  const activeTuning: WallpaperTuningState = useMemo(() => {
+    if (activeFavorite) {
+      return activeFavorite.state;
+    }
+    return store.presetStates[preset.id] ?? getDefaultTuningState(preset);
+  }, [activeFavorite, store.presetStates, preset]);
+
+  const defaultTuning = useMemo(() => getDefaultTuningState(preset), [preset]);
+
+  const hasColorOverride = useMemo(() => {
+    if (activeTuning.colorCount !== defaultTuning.colorCount) return true;
+    if (activeTuning.colorBack.toLowerCase() !== defaultTuning.colorBack.toLowerCase()) return true;
+    if (activeTuning.colors.length !== defaultTuning.colors.length) return true;
+    return activeTuning.colors.some(
+      (c, i) => c.toLowerCase() !== defaultTuning.colors[i]?.toLowerCase()
+    );
+  }, [activeTuning, defaultTuning]);
+
+  const [isPlaying, setIsPlaying] = useState(true);
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  const [isPageVisible, setIsPageVisible] = useState(
+    typeof document !== 'undefined' ? document.visibilityState === 'visible' : true
+  );
+
+  // HUD, Drawer, ParamInspector & Export Popover state
+  const [hudFocused, setHudFocused] = useState(false);
+  const [hudVisible, setHudVisible] = useState(true);
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [drawerInitialTab, setDrawerInitialTab] = useState<DrawerFilterTab>('paper');
+  const [paramOpen, setParamOpen] = useState(false);
+  const [exportOpen, setExportOpen] = useState(false);
+  const [imagePaletteOpen, setImagePaletteOpen] = useState(false);
+  const [isDragOverImage, setIsDragOverImage] = useState(false);
+  const [isExtractingImage, setIsExtractingImage] = useState(false);
+  const [imageExtractError, setImageExtractError] = useState<string | null>(null);
+  const [imageRef, setImageRef] = useState<{
+    analysis: ImagePaletteAnalysis;
+    previewUrl: string;
+    fileName: string;
+    mode: ImagePaletteMode;
+    variantIndex: number;
+    candidates: string[];
+  } | null>(null);
+  const [useImageAsRainBg, setUseImageAsRainBg] = useState(false);
+  const imagePreviewUrlRef = useRef<string | null>(null);
+  const dragDepthRef = useRef(0);
+
+  const [isRecording, setIsRecording] = useState(false);
+  const [isCapturingPng, setIsCapturingPng] = useState(false);
+  const [recordProgress, setRecordProgress] = useState<ExportProgress | null>(null);
+  const [exportStatus, setExportStatus] = useState<{
+    type: 'success' | 'error';
+    text: string;
+  } | null>(null);
+  const [toastText, setToastText] = useState<string | null>(null);
+
+  // Native macOS static & live wallpaper bridge state
+  const [macosStatus, setMacosStatus] = useState<MacWallpaperStatus>(UNSUPPORTED_MAC_STATUS);
+  const [exportTab, setExportTab] = useState<ExportPopoverTab>('download');
+  const macTabInitializedRef = useRef(false);
+  const [displayTarget, setDisplayTarget] = useState<string>('all');
+  const [isApplyingMacStatic, setIsApplyingMacStatic] = useState(false);
+  const [isApplyingMacLive, setIsApplyingMacLive] = useState(false);
+  const [macLiveStageText, setMacLiveStageText] = useState<string | null>(null);
+  const [isControllingMac, setIsControllingMac] = useState(false);
+  const macLiveAbortRef = useRef<AbortController | null>(null);
+
+  const isExportBusy =
+    isRecording || isCapturingPng || isApplyingMacStatic || isApplyingMacLive;
+
+  // LUMEN interactive states
+  const [lumenNativeUI, setLumenNativeUI] = useState(false);
+  const [lumenExportInteractive, setLumenExportInteractive] = useState(false);
+  const [lumenNativeModified, setLumenNativeModified] = useState(false);
+
+  const showToast = useCallback((text: string) => {
+    setToastText(text);
+    if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = window.setTimeout(() => setToastText(null), 2200);
+  }, []);
+
+  // Mutates ONLY the active target (isolated favorite in favorites mode, or presetStates[preset.id] in preset mode)
+  const commitActiveTuning = useCallback(
+    (updater: (prev: WallpaperTuningState) => WallpaperTuningState) => {
+      setStore((prevStore) => {
+        const curFav =
+          prevStore.session.viewMode === 'favorites'
+            ? prevStore.favorites.find((f) => f.id === prevStore.session.activeFavoriteId) ??
+              prevStore.favorites[0] ??
+              null
+            : null;
+        const targetPreset =
+          PRESET_BY_ID[curFav ? curFav.presetId : prevStore.session.activePresetId] ??
+          ALL_PRESETS[0];
+        const currentState = curFav
+          ? curFav.state
+          : prevStore.presetStates[targetPreset.id] ?? getDefaultTuningState(targetPreset);
+        const nextState = updater(currentState);
+        if (curFav) {
+          return updateFavoriteRecipeState(prevStore, curFav.id, nextState);
+        }
+        return updatePresetTuning(prevStore, targetPreset.id, nextState);
+      });
+    },
+    []
+  );
+
+  // Bidirectional sync when editing parameters directly inside LUMEN's native rail UI
+  useEffect(() => {
+    if (preset.engine !== 'lumen') {
+      setLumenNativeModified(false);
+      return;
+    }
+    const timer = window.setInterval(() => {
+      setLumenNativeModified(Boolean(stageRef.current?.isLumenModified()));
+      if (!lumenNativeUI) return;
+      const live = stageRef.current?.getLumenLiveState();
+      if (!live) return;
+      commitActiveTuning((prev) => {
+        let changed = false;
+        const nextParams = { ...prev.params };
+        for (const [k, v] of Object.entries(live.params)) {
+          if (k === 'loop') continue;
+          const prevVal = nextParams[k];
+          if (
+            (typeof v === 'number' && typeof prevVal === 'number' && Math.abs(v - prevVal) > 0.001) ||
+            (typeof v !== typeof prevVal) ||
+            (typeof v !== 'number' && v !== prevVal)
+          ) {
+            nextParams[k] = v;
+            changed = true;
+          }
+        }
+        const nextColors = prev.colors.map((c, idx) => live.colors[idx] || c);
+        if (nextColors.some((c, idx) => c.toLowerCase() !== prev.colors[idx]?.toLowerCase())) {
+          changed = true;
+        }
+        const nextBg = live.bg || prev.colorBack;
+        if (nextBg.toLowerCase() !== prev.colorBack.toLowerCase()) {
+          changed = true;
+        }
+        return changed
+          ? { ...prev, colors: nextColors, colorBack: nextBg, params: nextParams }
+          : prev;
+      });
+    }, 320);
+    return () => window.clearInterval(timer);
+  }, [preset.engine, preset.id, lumenNativeUI, commitActiveTuning]);
+
+  // Wake HUD and schedule 3s auto-hide
+  const wakeHud = useCallback(() => {
+    setHudVisible(true);
+    if (idleTimerRef.current) {
+      window.clearTimeout(idleTimerRef.current);
+    }
+    idleTimerRef.current = window.setTimeout(() => {
+      setHudVisible(false);
+    }, HUD_IDLE_MS);
+  }, []);
+
+  useEffect(() => {
+    wakeHud();
+    const onActivity = () => wakeHud();
+    window.addEventListener('mousemove', onActivity, { passive: true });
+    window.addEventListener('mousedown', onActivity, { passive: true });
+    window.addEventListener('touchstart', onActivity, { passive: true });
+    return () => {
+      if (idleTimerRef.current) window.clearTimeout(idleTimerRef.current);
+      if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+      window.removeEventListener('mousemove', onActivity);
+      window.removeEventListener('mousedown', onActivity);
+      window.removeEventListener('touchstart', onActivity);
+    };
+  }, [wakeHud]);
+
+  // Probe native macOS wallpaper companion capability on mount & sync while popover is open
+  const refreshMacosStatus = useCallback(async (signal?: AbortSignal) => {
+    const status = await fetchMacWallpaperStatus(signal);
+    if (signal?.aborted) return;
+    setMacosStatus(status);
+    if (status.supported && !macTabInitializedRef.current) {
+      macTabInitializedRef.current = true;
+      setExportTab('mac');
+    }
+    if (status.supported && status.displays.length > 0) {
+      setDisplayTarget((prev) => {
+        if (status.displays.length === 1) return 'all';
+        if (prev === 'all' || prev === 'main') return prev;
+        return status.displays.some((d) => d.id === prev) ? prev : 'all';
+      });
+    }
+  }, []);
+
+  useEffect(() => {
+    const ctrl = new AbortController();
+    void refreshMacosStatus(ctrl.signal);
+    return () => ctrl.abort();
+  }, [refreshMacosStatus]);
+
+  useEffect(() => {
+    if (!exportOpen || !macosStatus.supported) return;
+    const ctrl = new AbortController();
+    void refreshMacosStatus(ctrl.signal);
+    const timer = window.setInterval(() => {
+      void refreshMacosStatus();
+    }, 5000);
+    return () => {
+      ctrl.abort();
+      window.clearInterval(timer);
+    };
+  }, [exportOpen, macosStatus.supported, refreshMacosStatus]);
+
+  // Pause rendering when tab goes to background
+  useEffect(() => {
+    const onVisibility = () => {
+      setIsPageVisible(document.visibilityState === 'visible');
+      if (document.hidden) {
+        macLiveAbortRef.current?.abort();
+        recorderRef.current?.cancel();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => document.removeEventListener('visibilitychange', onVisibility);
+  }, []);
+
+  useEffect(() => {
+    const onFsChange = () => setIsFullscreen(Boolean(document.fullscreenElement));
+    document.addEventListener('fullscreenchange', onFsChange);
+    return () => document.removeEventListener('fullscreenchange', onFsChange);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      macLiveAbortRef.current?.abort();
+      recorderRef.current?.cancel();
+      if (imagePreviewUrlRef.current) {
+        URL.revokeObjectURL(imagePreviewUrlRef.current);
+        imagePreviewUrlRef.current = null;
+      }
+    };
+  }, []);
+
+  // Navigation helpers
+  const currentPresetIndex = PRESET_INDEX_BY_ID[preset.id] ?? 0;
+  const currentFavoriteIndex = activeFavorite
+    ? Math.max(0, store.favorites.findIndex((f) => f.id === activeFavorite.id))
+    : 0;
+
+  const switchToPresetIndex = useCallback(
+    (nextIndex: number) => {
+      if (recorderRef.current || isExportBusy) {
+        setExportStatus({ type: 'error', text: '生成或应用壁纸期间保持当前预设固定；请先取消操作。' });
+        return;
+      }
+      const total = ALL_PRESETS.length;
+      const wrapped = ((nextIndex % total) + total) % total;
+      const target = ALL_PRESETS[wrapped];
+      setStore((prev) => ({
+        ...prev,
+        session: {
+          ...prev.session,
+          viewMode: 'preset',
+          activePresetId: target.id,
+        },
+      }));
+      setExportStatus(null);
+      setUseImageAsRainBg(false);
+      if (target.engine !== 'lumen') {
+        setLumenNativeUI(false);
+        setLumenExportInteractive(false);
+      }
+      wakeHud();
+    },
+    [wakeHud, isExportBusy]
+  );
+
+  const switchToFavoriteId = useCallback(
+    (favoriteId: string) => {
+      if (recorderRef.current || isExportBusy) {
+        setExportStatus({ type: 'error', text: '生成或应用壁纸期间保持当前壁纸固定；请先取消操作。' });
+        return;
+      }
+      const targetFav = store.favorites.find((f) => f.id === favoriteId);
+      if (!targetFav) return;
+      const targetPreset = PRESET_BY_ID[targetFav.presetId];
+      setStore((prev) => ({
+        ...prev,
+        session: {
+          ...prev.session,
+          viewMode: 'favorites',
+          activeFavoriteId: targetFav.id,
+          activePresetId: targetFav.presetId,
+        },
+      }));
+      setExportStatus(null);
+      setUseImageAsRainBg(false);
+      if (targetPreset?.engine !== 'lumen') {
+        setLumenNativeUI(false);
+        setLumenExportInteractive(false);
+      }
+      wakeHud();
+    },
+    [store.favorites, wakeHud, isExportBusy]
+  );
+
+  const handleSelectEngine = useCallback(
+    (engine: EngineId) => {
+      if (effectiveViewMode === 'preset' && preset.engine === engine) return;
+      switchToPresetIndex(ENGINE_META[engine].firstIndex);
+    },
+    [effectiveViewMode, preset.engine, switchToPresetIndex]
+  );
+
+  const handleSelectFavoritesView = useCallback(() => {
+    if (store.favorites.length === 0) {
+      setDrawerInitialTab('favorites');
+      setDrawerOpen(true);
+      setExportOpen(false);
+      setParamOpen(false);
+      wakeHud();
+      return;
+    }
+    const targetId =
+      activeFavoriteId && store.favorites.some((f) => f.id === activeFavoriteId)
+        ? activeFavoriteId
+        : store.favorites[0].id;
+    switchToFavoriteId(targetId);
+  }, [store.favorites, activeFavoriteId, switchToFavoriteId, wakeHud]);
+
+  const handlePrev = useCallback(() => {
+    if (effectiveViewMode === 'favorites' && store.favorites.length > 0) {
+      const n = store.favorites.length;
+      const prevIdx = (currentFavoriteIndex - 1 + n) % n;
+      switchToFavoriteId(store.favorites[prevIdx].id);
+      return;
+    }
+    switchToPresetIndex(currentPresetIndex - 1);
+  }, [
+    effectiveViewMode,
+    store.favorites,
+    currentFavoriteIndex,
+    switchToFavoriteId,
+    switchToPresetIndex,
+    currentPresetIndex,
+  ]);
+
+  const handleNext = useCallback(() => {
+    if (effectiveViewMode === 'favorites' && store.favorites.length > 0) {
+      const n = store.favorites.length;
+      const nextIdx = (currentFavoriteIndex + 1) % n;
+      switchToFavoriteId(store.favorites[nextIdx].id);
+      return;
+    }
+    switchToPresetIndex(currentPresetIndex + 1);
+  }, [
+    effectiveViewMode,
+    store.favorites,
+    currentFavoriteIndex,
+    switchToFavoriteId,
+    switchToPresetIndex,
+    currentPresetIndex,
+  ]);
+
+  // Palette & Color Count controls
+  const handleRandomizeColors = useCallback(() => {
+    if (isExportBusy) return;
+    const count = activeTuning.colorCount;
+    const nextPalette = generateHarmoniousPalette(count);
+    commitActiveTuning((prev) => ({
+      ...prev,
+      colors: nextPalette.colors,
+      colorBack: preset.colorCapability.fixed
+        ? nextPalette.colors[1] || nextPalette.colorBack
+        : nextPalette.colorBack,
+      colorCount: nextPalette.colors.length,
+    }));
+    wakeHud();
+  }, [isExportBusy, activeTuning.colorCount, preset.colorCapability.fixed, commitActiveTuning, wakeHud]);
+
+  const applyExtractedPalette = useCallback(
+    (
+      analysis: ImagePaletteAnalysis,
+      desiredCount: number,
+      mode: ImagePaletteMode,
+      variantIndex: number
+    ) => {
+      const extracted = applyImagePaletteWithCapability(
+        analysis,
+        preset.colorCapability,
+        desiredCount,
+        mode,
+        variantIndex
+      );
+      commitActiveTuning((prev) => ({
+        ...prev,
+        colors: extracted.colors,
+        colorBack: preset.colorCapability.fixed
+          ? extracted.colors[1] || extracted.colorBack
+          : extracted.colorBack,
+        colorCount: extracted.colors.length,
+      }));
+      return extracted;
+    },
+    [preset.colorCapability, commitActiveTuning]
+  );
+
+  const handleProcessImageFile = useCallback(
+    async (file: File | Blob, sourceLabel: 'upload' | 'drop' | 'paste' = 'upload') => {
+      if (isExportBusy) return;
+      setImageExtractError(null);
+      setIsExtractingImage(true);
+      try {
+        const { analysis, previewUrl } = await analyzeImageFile(file);
+        if (imagePreviewUrlRef.current) {
+          URL.revokeObjectURL(imagePreviewUrlRef.current);
+        }
+        imagePreviewUrlRef.current = previewUrl;
+
+        const mode: ImagePaletteMode = imageRef?.mode ?? 'dark-studio';
+        const extracted = applyExtractedPalette(analysis, activeTuning.colorCount, mode, 0);
+        const fileName =
+          'name' in file && typeof file.name === 'string' && file.name
+            ? file.name
+            : sourceLabel === 'paste'
+              ? '剪贴板图片'
+              : '参考图片';
+
+        setImageRef({
+          analysis,
+          previewUrl,
+          fileName,
+          mode,
+          variantIndex: 0,
+          candidates: extracted.candidates,
+        });
+        setImagePaletteOpen(true);
+        setDrawerOpen(false);
+        setExportOpen(false);
+        setParamOpen(false);
+        showToast(
+          sourceLabel === 'paste'
+            ? `已从剪贴板图片提取 ${extracted.colors.length} 色`
+            : `已从图片提取 ${extracted.colors.length} 色`
+        );
+        wakeHud();
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : '无法读取该图片';
+        setImageExtractError(msg);
+        setImagePaletteOpen(true);
+        wakeHud();
+      } finally {
+        setIsExtractingImage(false);
+      }
+    },
+    [
+      isExportBusy,
+      imageRef?.mode,
+      applyExtractedPalette,
+      activeTuning.colorCount,
+      showToast,
+      wakeHud,
+    ]
+  );
+
+  const handleChangeImageMode = useCallback(
+    (nextMode: ImagePaletteMode) => {
+      if (isExportBusy) return;
+      if (!imageRef) return;
+      const extracted = applyExtractedPalette(
+        imageRef.analysis,
+        activeTuning.colorCount,
+        nextMode,
+        imageRef.variantIndex
+      );
+      setImageRef((prev) =>
+        prev ? { ...prev, mode: nextMode, candidates: extracted.candidates } : prev
+      );
+      wakeHud();
+    },
+    [isExportBusy, imageRef, applyExtractedPalette, activeTuning.colorCount, wakeHud]
+  );
+
+  const handleNextImageVariant = useCallback(() => {
+    if (isExportBusy || !imageRef) return;
+    const nextVariant = imageRef.variantIndex + 1;
+    const extracted = applyExtractedPalette(
+      imageRef.analysis,
+      activeTuning.colorCount,
+      imageRef.mode,
+      nextVariant
+    );
+    setImageRef((prev) =>
+      prev ? { ...prev, variantIndex: nextVariant, candidates: extracted.candidates } : prev
+    );
+    wakeHud();
+  }, [isExportBusy, imageRef, applyExtractedPalette, activeTuning.colorCount, wakeHud]);
+
+  const handleReapplyImagePalette = useCallback(() => {
+    if (isExportBusy || !imageRef) return;
+    const extracted = applyExtractedPalette(
+      imageRef.analysis,
+      activeTuning.colorCount,
+      imageRef.mode,
+      imageRef.variantIndex
+    );
+    setImageRef((prev) =>
+      prev ? { ...prev, candidates: extracted.candidates } : prev
+    );
+    showToast(`已按当前 ${extracted.colors.length} 色应用参考图配色`);
+    wakeHud();
+  }, [
+    isExportBusy,
+    imageRef,
+    applyExtractedPalette,
+    activeTuning.colorCount,
+    showToast,
+    wakeHud,
+  ]);
+
+  const handleClearImageRef = useCallback(() => {
+    if (imagePreviewUrlRef.current) {
+      URL.revokeObjectURL(imagePreviewUrlRef.current);
+      imagePreviewUrlRef.current = null;
+    }
+    setImageRef(null);
+    setUseImageAsRainBg(false);
+    setImageExtractError(null);
+    wakeHud();
+  }, [wakeHud]);
+
+  // Global drag-and-drop & clipboard paste (Cmd/Ctrl+V) image palette extraction
+  useEffect(() => {
+    const hasFileTransfer = (e: DragEvent) =>
+      Array.from(e.dataTransfer?.types ?? []).includes('Files');
+
+    const onDragEnter = (e: DragEvent) => {
+      if (isExportBusy || !hasFileTransfer(e)) return;
+      e.preventDefault();
+      dragDepthRef.current += 1;
+      setIsDragOverImage(true);
+    };
+    const onDragOver = (e: DragEvent) => {
+      if (isExportBusy || !hasFileTransfer(e)) return;
+      e.preventDefault();
+      if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
+    };
+    const onDragLeave = (e: DragEvent) => {
+      if (!hasFileTransfer(e)) return;
+      dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
+      if (dragDepthRef.current === 0) {
+        setIsDragOverImage(false);
+      }
+    };
+    const onDrop = (e: DragEvent) => {
+      dragDepthRef.current = 0;
+      setIsDragOverImage(false);
+      if (isExportBusy) return;
+      const files = Array.from(e.dataTransfer?.files ?? []);
+      if (files.length === 0) return;
+      e.preventDefault();
+      const imageFile = files.find((f) => f.type.startsWith('image/')) ?? files[0];
+      void handleProcessImageFile(imageFile, 'drop');
+    };
+
+    const onPaste = (e: ClipboardEvent) => {
+      if (isExportBusy) return;
+      const target = e.target as Element | null;
+      if (target && target.closest('input,textarea,[contenteditable="true"]')) return;
+      const items = Array.from(e.clipboardData?.items ?? []);
+      const imgItem = items.find((item) => item.type.startsWith('image/'));
+      if (!imgItem) return;
+      const file = imgItem.getAsFile();
+      if (!file) return;
+      e.preventDefault();
+      void handleProcessImageFile(file, 'paste');
+    };
+
+    window.addEventListener('dragenter', onDragEnter);
+    window.addEventListener('dragover', onDragOver);
+    window.addEventListener('dragleave', onDragLeave);
+    window.addEventListener('drop', onDrop);
+    window.addEventListener('paste', onPaste);
+    return () => {
+      window.removeEventListener('dragenter', onDragEnter);
+      window.removeEventListener('dragover', onDragOver);
+      window.removeEventListener('dragleave', onDragLeave);
+      window.removeEventListener('drop', onDrop);
+      window.removeEventListener('paste', onPaste);
+    };
+  }, [isExportBusy, handleProcessImageFile]);
+
+  const handleChangeColorCount = useCallback(
+    (nextCount: number) => {
+      if (isExportBusy) return;
+      if (imagePaletteOpen && imageRef) {
+        const extracted = applyExtractedPalette(
+          imageRef.analysis,
+          nextCount,
+          imageRef.mode,
+          imageRef.variantIndex
+        );
+        setImageRef((prev) =>
+          prev ? { ...prev, candidates: extracted.candidates } : prev
+        );
+        wakeHud();
+        return;
+      }
+      commitActiveTuning((prev) => {
+        const resized = resizePalette(prev.colors, nextCount, preset.colorCapability);
+        return {
+          ...prev,
+          colors: resized,
+          colorCount: resized.length,
+        };
+      });
+      wakeHud();
+    },
+    [
+      isExportBusy,
+      imagePaletteOpen,
+      imageRef,
+      applyExtractedPalette,
+      preset.colorCapability,
+      commitActiveTuning,
+      wakeHud,
+    ]
+  );
+
+  const handleChangeSingleColor = useCallback(
+    (idx: number, hex: string) => {
+      if (isExportBusy) return;
+      commitActiveTuning((prev) => {
+        const nextColors = prev.colors.slice();
+        nextColors[idx] = hex;
+        const nextBack =
+          preset.colorCapability.fixed && idx === 1 ? hex : prev.colorBack;
+        return {
+          ...prev,
+          colors: nextColors,
+          colorBack: nextBack,
+        };
+      });
+      wakeHud();
+    },
+    [isExportBusy, preset.colorCapability.fixed, commitActiveTuning, wakeHud]
+  );
+
+  const handleChangeSpeed = useCallback(
+    (nextSpeed: number) => {
+      if (isExportBusy) return;
+      const clamped = Number(Math.max(0.1, Math.min(2.0, nextSpeed)).toFixed(1));
+      commitActiveTuning((prev) => ({ ...prev, speed: clamped }));
+      wakeHud();
+    },
+    [isExportBusy, commitActiveTuning, wakeHud]
+  );
+
+  const handleChangeParam = useCallback(
+    (key: string, value: number | string | boolean) => {
+      if (isExportBusy) return;
+      commitActiveTuning((prev) => ({
+        ...prev,
+        params: {
+          ...prev.params,
+          [key]: value,
+        },
+      }));
+      wakeHud();
+    },
+    [isExportBusy, commitActiveTuning, wakeHud]
+  );
+
+  const handleResetParamsOnly = useCallback(() => {
+    if (isExportBusy) return;
+    commitActiveTuning((prev) => ({
+      ...prev,
+      params: { ...defaultTuning.params },
+    }));
+    showToast('已重置当前开源参数');
+    wakeHud();
+  }, [isExportBusy, commitActiveTuning, defaultTuning.params, showToast, wakeHud]);
+
+  const activeRainBackgroundUrl =
+    preset.engine === 'rain' && useImageAsRainBg && imageRef?.previewUrl
+      ? imageRef.previewUrl
+      : null;
+
+  const hasModifiedSettings =
+    isTuningStateModified(preset, activeTuning) ||
+    (preset.engine === 'lumen' && lumenNativeModified) ||
+    Boolean(activeRainBackgroundUrl);
+
+  // Restore defaults for current wallpaper (or current favorite's state) — NEVER deletes favorites!
+  const handleResetDefaults = useCallback(() => {
+    if (isExportBusy || !hasModifiedSettings) return;
+    setStore((prev) => {
+      if (effectiveViewMode === 'favorites' && activeFavorite) {
+        return resetFavoriteRecipeToDefault(prev, activeFavorite.id);
+      }
+      return resetPresetTuning(prev, preset.id);
+    });
+    stageRef.current?.resetDefaults();
+    setLumenNativeModified(false);
+    setUseImageAsRainBg(false);
+    showToast('已恢复出厂默认设置');
+    wakeHud();
+  }, [
+    isExportBusy,
+    hasModifiedSettings,
+    effectiveViewMode,
+    activeFavorite,
+    preset.id,
+    showToast,
+    wakeHud,
+  ]);
+
+  const matchedFavorite = useMemo(
+    () =>
+      effectiveViewMode === 'favorites'
+        ? activeFavorite
+        : findMatchingFavorite(store.favorites, preset.id, activeTuning),
+    [effectiveViewMode, activeFavorite, store.favorites, preset.id, activeTuning]
+  );
+
+  const isCurrentFavorited = Boolean(matchedFavorite);
+
+  // Toggle favorite: exact match removes (unfavorite), unseen recipe saves a new isolated favorite
+  const handleToggleFavorite = useCallback(() => {
+    if (isExportBusy) return;
+    setStore((prev) => {
+      const curActiveFavId =
+        prev.session.viewMode === 'favorites' ? prev.session.activeFavoriteId : null;
+      const result = toggleFavoriteRecipe(prev, preset, activeTuning, curActiveFavId);
+      showToast(
+        result.action === 'added'
+          ? `已加入收藏：${result.recipe.title}`
+          : '已取消收藏'
+      );
+      return result.data;
+    });
+    wakeHud();
+  }, [isExportBusy, preset, activeTuning, showToast, wakeHud]);
+
+  const handleToggleFullscreen = useCallback(async () => {
+    try {
+      if (!document.fullscreenElement) {
+        await document.documentElement.requestFullscreen();
+      } else {
+        await document.exitFullscreen();
+      }
+    } catch {
+      // Ignore fullscreen denial
+    }
+    wakeHud();
+  }, [wakeHud]);
+
+  // Global keyboard shortcuts: ←/→, Space, F, R, P/K, Esc
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (imagePaletteOpen) {
+          e.preventDefault();
+          setImagePaletteOpen(false);
+          wakeHud();
+        } else if (paramOpen) {
+          e.preventDefault();
+          setParamOpen(false);
+          wakeHud();
+        } else if (drawerOpen) {
+          e.preventDefault();
+          setDrawerOpen(false);
+          wakeHud();
+        } else if (exportOpen) {
+          e.preventDefault();
+          setExportOpen(false);
+          wakeHud();
+        } else if (lumenNativeUI || lumenExportInteractive) {
+          setLumenNativeUI(false);
+          setLumenExportInteractive(false);
+          wakeHud();
+        }
+        return;
+      }
+
+      if (
+        e.metaKey ||
+        e.ctrlKey ||
+        e.altKey ||
+        e.repeat ||
+        isolatesCanvasShortcuts(e.target) ||
+        exportOpen ||
+        drawerOpen ||
+        paramOpen ||
+        imagePaletteOpen ||
+        isExportBusy
+      ) {
+        return;
+      }
+
+      if (e.key === 'ArrowLeft') {
+        e.preventDefault();
+        handlePrev();
+      } else if (e.key === 'ArrowRight') {
+        e.preventDefault();
+        handleNext();
+      } else if (e.code === 'Space') {
+        e.preventDefault();
+        setIsPlaying((v) => !v);
+        wakeHud();
+      } else if (e.key === 'f' || e.key === 'F') {
+        e.preventDefault();
+        void handleToggleFullscreen();
+      } else if (e.key === 'r' || e.key === 'R') {
+        e.preventDefault();
+        handleRandomizeColors();
+      } else if (e.key === 'p' || e.key === 'P' || e.key === 'k' || e.key === 'K') {
+        e.preventDefault();
+        setDrawerInitialTab(effectiveViewMode === 'favorites' ? 'favorites' : preset.engine);
+        setDrawerOpen((v) => {
+          const next = !v;
+          if (next) {
+            setExportOpen(false);
+            setParamOpen(false);
+            setImagePaletteOpen(false);
+          }
+          return next;
+        });
+        wakeHud();
+      }
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [
+    isExportBusy,
+    drawerOpen,
+    paramOpen,
+    imagePaletteOpen,
+    exportOpen,
+    lumenNativeUI,
+    lumenExportInteractive,
+    effectiveViewMode,
+    preset.engine,
+    handlePrev,
+    handleNext,
+    handleToggleFullscreen,
+    handleRandomizeColors,
+    wakeHud,
+  ]);
+
+  // Speed-driven automatic natural loop cycle info
+  const lumenBaseLoop =
+    preset.engine === 'lumen'
+      ? Number(activeTuning.params.loop ?? (preset as LumenPreset).lumenParams.loop ?? 7.5)
+      : undefined;
+
+  const cycleInfo = useMemo(
+    () =>
+      computeLoopCycleDuration({
+        engine: preset.engine,
+        speed: activeTuning.speed,
+        defaultSpeed: preset.defaultSpeed,
+        isPlaying,
+        lumenBaseLoop,
+        paperComponent: preset.engine === 'paper' ? preset.component : undefined,
+      }),
+    [preset, activeTuning.speed, isPlaying, lumenBaseLoop]
+  );
+
+  const handleChangeResolution = useCallback((res: ExportResolution) => {
+    setStore((prev) => ({
+      ...prev,
+      session: { ...prev.session, resolution: res },
+    }));
+  }, []);
+
+  const displayTitle = activeFavorite
+    ? activeFavorite.title
+    : `${preset.codeName} · ${preset.label}`;
+
+  const handleStartRecord = useCallback(async () => {
+    if (isExportBusy) return;
+    setExportStatus(null);
+    setDrawerOpen(false);
+    setParamOpen(false);
+    setImagePaletteOpen(false);
+    setIsRecording(true);
+    setRecordProgress({
+      ratio: 0,
+      elapsedSec: 0,
+      totalSec: cycleInfo.cycleSec,
+      renderedFrames: 0,
+      totalFrames: cycleInfo.totalFrames,
+      mimeType: 'video/mp4',
+      phase: 'preparing',
+    });
+
+    const controller = startLoopVideoRecording({
+      acquireSource: (width, height) =>
+        createExportSource(
+          {
+            preset,
+            colors: activeTuning.colors,
+            colorBack: activeTuning.colorBack,
+            hasColorOverride,
+            speed: cycleInfo.effectiveSpeed,
+            customParams: activeTuning.params,
+            rainBackgroundUrl: activeRainBackgroundUrl,
+          },
+          width,
+          height
+        ),
+      speed: activeTuning.speed,
+      defaultSpeed: preset.defaultSpeed,
+      isPlaying,
+      engine: preset.engine,
+      paperComponent: preset.engine === 'paper' ? preset.component : undefined,
+      lumenBaseLoop,
+      presetSlug: activeFavorite ? activeFavorite.title : `${preset.codeName}-${preset.label}`,
+      resolution,
+      onProgress: (p) => setRecordProgress(p),
+    });
+
+    recorderRef.current = controller;
+
+    try {
+      const result = await controller.promise;
+      const mb = (result.bytes / (1024 * 1024)).toFixed(1);
+      setExportStatus({
+        type: 'success',
+        text: `已保存 ${result.filename} (${mb} MB · ${result.frames}帧)`,
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : '导出失败';
+      setExportStatus({
+        type: 'error',
+        text: msg === 'CANCELLED' ? '导出已取消，未保存不完整文件。' : msg,
+      });
+    } finally {
+      recorderRef.current = null;
+      setIsRecording(false);
+      setRecordProgress(null);
+    }
+  }, [
+    isExportBusy,
+    cycleInfo,
+    preset,
+    activeTuning,
+    hasColorOverride,
+    isPlaying,
+    lumenBaseLoop,
+    activeFavorite,
+    resolution,
+    activeRainBackgroundUrl,
+  ]);
+
+  const handleCancelRecord = useCallback(() => {
+    recorderRef.current?.cancel();
+  }, []);
+
+  const handleCapturePng = useCallback(async () => {
+    if (isExportBusy) return;
+    setExportStatus(null);
+    setIsCapturingPng(true);
+    try {
+      const res = await capturePngFrame({
+        acquireSource: (width, height) =>
+          createExportSource(
+            {
+              preset,
+              colors: activeTuning.colors,
+              colorBack: activeTuning.colorBack,
+              hasColorOverride,
+              speed: activeTuning.speed,
+              customParams: activeTuning.params,
+              rainBackgroundUrl: activeRainBackgroundUrl,
+            },
+            width,
+            height
+          ),
+        time: stageRef.current?.currentTime(),
+        speed: activeTuning.speed,
+        engine: preset.engine,
+        presetSlug: activeFavorite ? activeFavorite.title : `${preset.codeName}-${preset.label}`,
+        resolution: '4k',
+      });
+      const mb = (res.bytes / (1024 * 1024)).toFixed(1);
+      setExportStatus({
+        type: 'success',
+        text: `已保存 ${res.width}×${res.height} PNG (${mb} MB)`,
+      });
+    } catch (err) {
+      setExportStatus({
+        type: 'error',
+        text: err instanceof Error ? err.message : '抓拍失败',
+      });
+    } finally {
+      setIsCapturingPng(false);
+    }
+  }, [
+    isExportBusy,
+    preset,
+    activeTuning,
+    hasColorOverride,
+    activeFavorite,
+    activeRainBackgroundUrl,
+  ]);
+
+  // One-click apply static wallpaper on macOS (supports both 1080p & 4K)
+  const handleApplyMacStatic = useCallback(async () => {
+    if (isExportBusy || !macosStatus.supported) return;
+    setExportStatus(null);
+    setDrawerOpen(false);
+    setParamOpen(false);
+    setImagePaletteOpen(false);
+    setIsApplyingMacStatic(true);
+    try {
+      const res = await capturePngFrame({
+        acquireSource: (width, height) =>
+          createExportSource(
+            {
+              preset,
+              colors: activeTuning.colors,
+              colorBack: activeTuning.colorBack,
+              hasColorOverride,
+              speed: activeTuning.speed,
+              customParams: activeTuning.params,
+              rainBackgroundUrl: activeRainBackgroundUrl,
+            },
+            width,
+            height
+          ),
+        time: stageRef.current?.currentTime(),
+        speed: activeTuning.speed,
+        engine: preset.engine,
+        presetSlug: activeFavorite ? activeFavorite.title : `${preset.codeName}-${preset.label}`,
+        resolution,
+        download: false,
+      });
+      const nextStatus = await uploadMacStaticWallpaper(res.blob, {
+        target: displayTarget,
+        presetTitle: displayTitle,
+      });
+      setMacosStatus(nextStatus);
+      setExportStatus({
+        type: 'success',
+        text: `已设为 Mac 静态壁纸 (${res.width}×${res.height})`,
+      });
+    } catch (err) {
+      setExportStatus({
+        type: 'error',
+        text: err instanceof Error ? err.message : '设置 Mac 静态壁纸失败',
+      });
+    } finally {
+      setIsApplyingMacStatic(false);
+    }
+  }, [
+    isExportBusy,
+    macosStatus.supported,
+    preset,
+    activeTuning,
+    hasColorOverride,
+    activeFavorite,
+    resolution,
+    displayTarget,
+    displayTitle,
+    activeRainBackgroundUrl,
+  ]);
+
+  // One-click apply live wallpaper on macOS (renders 1080p/4K seamless loop MP4 + sets fallback PNG + launches detached daemon)
+  const handleApplyMacLive = useCallback(async () => {
+    if (isExportBusy || !macosStatus.supported) return;
+    setExportStatus(null);
+    setDrawerOpen(false);
+    setParamOpen(false);
+    setImagePaletteOpen(false);
+    setIsApplyingMacLive(true);
+    setMacLiveStageText('准备无缝首帧兜底...');
+    setRecordProgress({
+      ratio: 0,
+      elapsedSec: 0,
+      totalSec: cycleInfo.cycleSec,
+      renderedFrames: 0,
+      totalFrames: cycleInfo.totalFrames,
+      mimeType: 'video/mp4',
+      phase: 'preparing',
+    });
+
+    const abort = new AbortController();
+    macLiveAbortRef.current = abort;
+
+    try {
+      // Best-effort first-frame static fallback (keeps live layer active if already running)
+      try {
+        const fallbackPng = await capturePngFrame({
+          acquireSource: (width, height) =>
+            createExportSource(
+              {
+                preset,
+                colors: activeTuning.colors,
+                colorBack: activeTuning.colorBack,
+                hasColorOverride,
+                speed: cycleInfo.effectiveSpeed,
+                customParams: activeTuning.params,
+                rainBackgroundUrl: activeRainBackgroundUrl,
+              },
+              width,
+              height
+            ),
+          time:
+            preset.engine === 'lumen' || preset.engine === 'rain' || preset.engine === 'cosmos'
+              ? 0
+              : 24,
+          speed: cycleInfo.effectiveSpeed,
+          engine: preset.engine,
+          presetSlug: activeFavorite ? activeFavorite.title : `${preset.codeName}-${preset.label}`,
+          resolution: '1080p',
+          download: false,
+        });
+        if (abort.signal.aborted) throw new Error('CANCELLED');
+        await uploadMacStaticWallpaper(fallbackPng.blob, {
+          target: displayTarget,
+          presetTitle: displayTitle,
+          keepLive: true,
+          signal: abort.signal,
+        });
+      } catch (fallbackErr) {
+        if (
+          abort.signal.aborted ||
+          (fallbackErr instanceof Error &&
+            (fallbackErr.message === 'CANCELLED' || fallbackErr.name === 'AbortError'))
+        ) {
+          throw new Error('CANCELLED');
+        }
+        // Fallback PNG is non-fatal; continue to live video generation
+      }
+
+      if (abort.signal.aborted) throw new Error('CANCELLED');
+      setMacLiveStageText(null);
+
+      const controller = startLoopVideoRecording({
+        acquireSource: (width, height) =>
+          createExportSource(
+            {
+              preset,
+              colors: activeTuning.colors,
+              colorBack: activeTuning.colorBack,
+              hasColorOverride,
+              speed: cycleInfo.effectiveSpeed,
+              customParams: activeTuning.params,
+              rainBackgroundUrl: activeRainBackgroundUrl,
+            },
+            width,
+            height
+          ),
+        speed: activeTuning.speed,
+        defaultSpeed: preset.defaultSpeed,
+        isPlaying,
+        engine: preset.engine,
+        paperComponent: preset.engine === 'paper' ? preset.component : undefined,
+        lumenBaseLoop,
+        presetSlug: activeFavorite ? activeFavorite.title : `${preset.codeName}-${preset.label}`,
+        resolution,
+        download: false,
+        onProgress: (p) => setRecordProgress(p),
+      });
+      recorderRef.current = controller;
+
+      const result = await controller.promise;
+      recorderRef.current = null;
+      if (abort.signal.aborted) throw new Error('CANCELLED');
+
+      setMacLiveStageText('正在启用 Mac 动态壁纸...');
+      const nextStatus = await uploadMacLiveWallpaper(result.blob, {
+        target: displayTarget,
+        resolution,
+        presetTitle: displayTitle,
+        studioUrl: window.location.origin,
+        signal: abort.signal,
+      });
+      setMacosStatus(nextStatus);
+      setExportStatus({
+        type: 'success',
+        text: '已设为 Mac 动态壁纸，关闭网页仍继续运行',
+      });
+    } catch (err) {
+      const isCancelled =
+        abort.signal.aborted ||
+        (err instanceof Error && (err.message === 'CANCELLED' || err.name === 'AbortError'));
+      setExportStatus({
+        type: 'error',
+        text: isCancelled
+          ? '已取消设置 Mac 动态壁纸。'
+          : err instanceof Error
+            ? err.message
+            : '设置 Mac 动态壁纸失败',
+      });
+    } finally {
+      recorderRef.current = null;
+      macLiveAbortRef.current = null;
+      setIsApplyingMacLive(false);
+      setMacLiveStageText(null);
+      setRecordProgress(null);
+    }
+  }, [
+    isExportBusy,
+    macosStatus.supported,
+    cycleInfo,
+    preset,
+    activeTuning,
+    hasColorOverride,
+    isPlaying,
+    lumenBaseLoop,
+    activeFavorite,
+    resolution,
+    displayTarget,
+    displayTitle,
+    activeRainBackgroundUrl,
+  ]);
+
+  const handleCancelMacLive = useCallback(() => {
+    macLiveAbortRef.current?.abort();
+    recorderRef.current?.cancel();
+  }, []);
+
+  const handleMacControl = useCallback(
+    async (action: 'pause' | 'resume' | 'stop') => {
+      if (isControllingMac || !macosStatus.supported) return;
+      setIsControllingMac(true);
+      try {
+        const nextStatus = await sendMacWallpaperControl(action);
+        setMacosStatus(nextStatus);
+        setExportStatus({
+          type: 'success',
+          text:
+            action === 'pause'
+              ? '已暂停 Mac 动态壁纸'
+              : action === 'resume'
+                ? '已恢复播放 Mac 动态壁纸'
+                : '已停止动态壁纸，恢复静态桌面',
+        });
+      } catch (err) {
+        setExportStatus({
+          type: 'error',
+          text: err instanceof Error ? err.message : '控制动态壁纸失败',
+        });
+      } finally {
+        setIsControllingMac(false);
+      }
+    },
+    [isControllingMac, macosStatus.supported]
+  );
+
+  const handleOpenLumenNativeExport = useCallback(() => {
+    setExportOpen(false);
+    setDrawerOpen(false);
+    setParamOpen(false);
+    setLumenExportInteractive(true);
+    setLumenNativeUI(true);
+    setTimeout(() => {
+      stageRef.current?.openLumenNativeExport('video');
+    }, 60);
+  }, []);
+
+  const effectiveHudVisible =
+    hudVisible ||
+    hudFocused ||
+    drawerOpen ||
+    paramOpen ||
+    imagePaletteOpen ||
+    exportOpen ||
+    isExportBusy ||
+    lumenNativeUI;
+
+  return (
+    <main
+      onFocusCapture={() => {
+        setHudFocused(true);
+        wakeHud();
+      }}
+      onBlurCapture={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget as Node)) {
+          setHudFocused(false);
+          wakeHud();
+        }
+      }}
+      className="relative h-screen w-screen overflow-hidden bg-[#090E18] select-none"
+    >
+      {/* Full-bleed live WebGL wallpaper stage */}
+      <WallpaperStage
+        ref={stageRef}
+        preset={preset}
+        colors={activeTuning.colors}
+        colorBack={activeTuning.colorBack}
+        hasColorOverride={hasColorOverride}
+        speed={activeTuning.speed}
+        customParams={activeTuning.params}
+        isPlaying={isPlaying && !isExportBusy}
+        isPageVisible={isPageVisible}
+        lumenNativeUI={lumenNativeUI}
+        lumenExportInteractive={lumenExportInteractive}
+        rainBackgroundUrl={activeRainBackgroundUrl}
+      />
+
+      {/* Top-left: Engine switcher + Favorites entry + index */}
+      <TopBar
+        viewMode={effectiveViewMode}
+        activeEngine={preset.engine}
+        currentIndex={
+          effectiveViewMode === 'favorites' ? currentFavoriteIndex : currentPresetIndex
+        }
+        totalItems={
+          effectiveViewMode === 'favorites' ? store.favorites.length : ALL_PRESETS.length
+        }
+        favoritesCount={store.favorites.length}
+        visible={effectiveHudVisible}
+        lumenNativeUI={lumenNativeUI}
+        onSelectEngine={handleSelectEngine}
+        onSelectFavorites={handleSelectFavoritesView}
+        onToggleLumenNativeUI={() => {
+          setDrawerOpen(false);
+          setParamOpen(false);
+          setImagePaletteOpen(false);
+          setLumenNativeUI((prev) => {
+            const next = !prev;
+            if (!next) setLumenExportInteractive(false);
+            return next;
+          });
+        }}
+      />
+
+      {/* Top-right: Minimal macOS wallpaper apply & 16:9 full-loop MP4/PNG export popover */}
+      <ExportPopover
+        isOpen={exportOpen}
+        visible={effectiveHudVisible}
+        activeEngine={preset.engine}
+        resolution={resolution}
+        cycleInfo={cycleInfo}
+        isRecording={isRecording}
+        isCapturingPng={isCapturingPng}
+        progress={recordProgress}
+        statusMessage={exportStatus}
+        macosStatus={macosStatus}
+        activeTab={exportTab}
+        displayTarget={displayTarget}
+        isApplyingMacStatic={isApplyingMacStatic}
+        isApplyingMacLive={isApplyingMacLive}
+        macLiveStageText={macLiveStageText}
+        isControllingMac={isControllingMac}
+        onToggleOpen={() => {
+          setExportOpen((v) => {
+            const next = !v;
+            if (next) {
+              setDrawerOpen(false);
+              setParamOpen(false);
+              setImagePaletteOpen(false);
+            }
+            return next;
+          });
+          wakeHud();
+        }}
+        onChangeTab={(tab) => {
+          setExportTab(tab);
+          setExportStatus(null);
+        }}
+        onChangeDisplayTarget={setDisplayTarget}
+        onChangeResolution={handleChangeResolution}
+        onStartRecord={() => void handleStartRecord()}
+        onCancelRecord={handleCancelRecord}
+        onCapturePng={() => void handleCapturePng()}
+        onApplyMacStatic={() => void handleApplyMacStatic()}
+        onApplyMacLive={() => void handleApplyMacLive()}
+        onCancelMacLive={handleCancelMacLive}
+        onMacControl={(action) => void handleMacControl(action)}
+        onOpenLumenNativeExport={handleOpenLumenNativeExport}
+      />
+
+      {/* Real upstream open-source parameter inspector (320px frosted panel) */}
+      <ParamInspector
+        isOpen={paramOpen && !lumenNativeUI}
+        preset={preset}
+        params={activeTuning.params}
+        isFavoriteMode={effectiveViewMode === 'favorites'}
+        favoriteTitle={activeFavorite?.title}
+        disabled={isExportBusy}
+        onChangeParam={handleChangeParam}
+        onResetParams={handleResetParamsOnly}
+        onClose={() => {
+          setParamOpen(false);
+          wakeHud();
+        }}
+      />
+
+      {/* Minimal frosted-glass quick-picker & favorites drawer */}
+      <PresetDrawer
+        isOpen={drawerOpen && !lumenNativeUI}
+        initialTab={drawerInitialTab}
+        activeViewMode={effectiveViewMode}
+        activePresetId={preset.id}
+        activeFavoriteId={activeFavorite?.id ?? null}
+        presetStates={store.presetStates}
+        favorites={store.favorites}
+        onSelectPresetIndex={switchToPresetIndex}
+        onSelectFavorite={switchToFavoriteId}
+        onRenameFavorite={(id, title) =>
+          setStore((prev) => renameFavoriteRecipe(prev, id, title))
+        }
+        onDuplicateFavorite={(id) =>
+          setStore((prev) => duplicateFavoriteRecipe(prev, id).data)
+        }
+        onDeleteFavorite={(id) => setStore((prev) => deleteFavoriteRecipe(prev, id))}
+        onExportFavorites={() => {
+          const json = exportFavoritesJson(store.favorites);
+          triggerDownload(
+            new Blob([json], { type: 'application/json' }),
+            'paper-shaders-favorites.json'
+          );
+        }}
+        onImportFavorites={(rawJson) => {
+          try {
+            const { imported, merged } = importFavoritesJson(rawJson, store.favorites);
+            setStore((prev) => ({ ...prev, favorites: merged }));
+            return { count: imported.length };
+          } catch (err) {
+            return { count: 0, error: err instanceof Error ? err.message : '解析失败' };
+          }
+        }}
+        onResetAllPresets={() => {
+          setStore((prev) => resetAllPresetsTuning(prev));
+          stageRef.current?.resetDefaults();
+          setLumenNativeModified(false);
+          setUseImageAsRainBg(false);
+          showToast('已重置全部壁纸默认态（收藏已保留）');
+        }}
+        onClose={() => {
+          setDrawerOpen(false);
+          wakeHud();
+        }}
+      />
+
+      {/* Image palette extractor popover */}
+      <ImagePalettePopover
+        isOpen={imagePaletteOpen && !lumenNativeUI}
+        previewUrl={imageRef?.previewUrl ?? null}
+        fileName={imageRef?.fileName ?? null}
+        mode={imageRef?.mode ?? 'dark-studio'}
+        candidates={imageRef?.candidates ?? []}
+        activeColors={activeTuning.colors}
+        colorCount={activeTuning.colorCount}
+        maxColors={preset.colorCapability.max}
+        isExtracting={isExtractingImage}
+        errorText={imageExtractError}
+        disabled={isExportBusy}
+        isRainEngine={preset.engine === 'rain'}
+        useAsRainBackground={useImageAsRainBg}
+        onToggleRainBackground={(enabled) => {
+          setUseImageAsRainBg(enabled);
+          showToast(
+            enabled ? '已将参考图设为雨窗窗外背景' : '已恢复雨夜程序化夜景光斑'
+          );
+          wakeHud();
+        }}
+        onSelectFile={(file) => void handleProcessImageFile(file, 'upload')}
+        onChangeMode={handleChangeImageMode}
+        onNextVariant={handleNextImageVariant}
+        onReapplyCurrentCount={handleReapplyImagePalette}
+        onClearImage={handleClearImageRef}
+        onClose={() => {
+          setImagePaletteOpen(false);
+          wakeHud();
+        }}
+      />
+
+      {/* Global drag-and-drop translucent overlay */}
+      {isDragOverImage && !isExportBusy && (
+        <div
+          aria-hidden="true"
+          className="pointer-events-none fixed inset-4 z-50 flex items-center justify-center rounded-3xl border-2 border-dashed border-[#60A5FA]/75 bg-[#090E18]/65 backdrop-blur-md transition-opacity"
+        >
+          <div className="studio-glass flex flex-col items-center gap-2 rounded-2xl px-8 py-6 text-center">
+            <ImagePlus className="h-8 w-8 text-[#60A5FA]" />
+            <p className="text-[15px] font-semibold text-slate-100">
+              松手提取图片关键配色
+            </p>
+            <p className="text-[12px] text-slate-400">
+              100% 本地离线提取 · 立即应用到当前壁纸
+            </p>
+          </div>
+        </div>
+      )}
+
+      {/* Bottom-center: Auto-hiding playback, color count & favorites dock */}
+      <BottomDock
+        preset={preset}
+        displayTitle={displayTitle}
+        isFavoriteMode={effectiveViewMode === 'favorites'}
+        isFavorited={isCurrentFavorited}
+        colors={activeTuning.colors}
+        colorCount={activeTuning.colorCount}
+        speed={activeTuning.speed}
+        isPlaying={isPlaying}
+        isFullscreen={isFullscreen}
+        isDrawerOpen={drawerOpen}
+        isParamOpen={paramOpen}
+        isImagePaletteOpen={imagePaletteOpen}
+        hasReferenceImage={Boolean(imageRef)}
+        isModified={hasModifiedSettings}
+        isRecording={isExportBusy}
+        toastText={toastText}
+        visible={effectiveHudVisible && !lumenNativeUI}
+        onPrev={handlePrev}
+        onNext={handleNext}
+        onToggleDrawer={() => {
+          setDrawerInitialTab(
+            effectiveViewMode === 'favorites' ? 'favorites' : preset.engine
+          );
+          setDrawerOpen((v) => {
+            const next = !v;
+            if (next) {
+              setExportOpen(false);
+              setParamOpen(false);
+              setImagePaletteOpen(false);
+            }
+            return next;
+          });
+          wakeHud();
+        }}
+        onToggleParams={() => {
+          setParamOpen((v) => {
+            const next = !v;
+            if (next) {
+              setDrawerOpen(false);
+              setExportOpen(false);
+              setImagePaletteOpen(false);
+            }
+            return next;
+          });
+          wakeHud();
+        }}
+        onToggleImagePalette={() => {
+          setImagePaletteOpen((v) => {
+            const next = !v;
+            if (next) {
+              setDrawerOpen(false);
+              setExportOpen(false);
+              setParamOpen(false);
+            }
+            return next;
+          });
+          wakeHud();
+        }}
+        onSaveFavorite={handleToggleFavorite}
+        onChangeColorCount={handleChangeColorCount}
+        onChangeSingleColor={handleChangeSingleColor}
+        onRandomizeColors={handleRandomizeColors}
+        onChangeSpeed={handleChangeSpeed}
+        onTogglePlay={() => {
+          if (isExportBusy) return;
+          setIsPlaying((v) => !v);
+          wakeHud();
+        }}
+        onToggleFullscreen={() => void handleToggleFullscreen()}
+        onResetDefaults={handleResetDefaults}
+      />
+    </main>
+  );
+}

@@ -1,0 +1,10 @@
+{
+  "name": "@react-three/fiber",
+  "version": "8.18.0",
+  "license": "MIT",
+  "author": "Paul Henschel (https://github.com/drcmda)",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/pmndrs/react-three-fiber.git"
+  }
+}
