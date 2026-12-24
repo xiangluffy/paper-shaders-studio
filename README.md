@@ -41,7 +41,17 @@ npm run build
 npm run preview -- --host 127.0.0.1
 ```
 
-访问终端显示的 `http://127.0.0.1:4173/`，展开“下载壁纸小助手”即可下载本地包。未提供 Windows ZIP 时只启用 Mac 下载。每台机器的 `127.0.0.1:47321` 都指向该机器自己的助手，不能把 Mac 的 localhost 当作 Windows 服务地址。
+访问终端显示的 `http://127.0.0.1:4173/`，展开“下载壁纸小助手”即可下载本地包。只准备某个平台时只启用该平台下载；Windows 无需构建 Mac 包。每台机器的 `127.0.0.1:47321` 都指向该机器自己的助手，不能把 Mac 的 localhost 当作 Windows 服务地址。
+
+Windows PowerShell（源码 ZIP 解压后，免 SDK/Git）：
+```powershell
+npm ci
+$env:FOCUSLAB_WINDOWS_HELPER_ZIP = 'C:\path\to\FocusLab-Wallpaper-Helper-Windows-x64.zip'
+npm run prepare:helper-downloads
+npm run build
+npm run preview -- --host 127.0.0.1
+```
+将示例 ZIP 路径换成从本次成功 Actions 页面下载并解压外层 artifact 后得到的内层文件；不要把外层 artifact ZIP 传给脚本。
 
 ---
 
