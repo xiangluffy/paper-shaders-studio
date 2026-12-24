@@ -25,7 +25,7 @@ const WHITELIST_ROOT_FILES = [
   'design-preview.png',
 ];
 
-const WHITELIST_DIRS = ['src', 'public', 'tests', 'scripts', 'macos'];
+const WHITELIST_DIRS = ['src', 'public', 'tests', 'scripts', 'macos', 'windows', 'protocol', '.github'];
 
 const REQUIRED_PATHS = [
   ...WHITELIST_ROOT_FILES,
@@ -36,6 +36,8 @@ const REQUIRED_PATHS = [
   'src/utils/storage.ts',
   'src/utils/imagePalette.ts',
   'src/utils/macosWallpaper.ts',
+  'src/helperClient.ts',
+  'src/helperProtocol.ts',
   'src/utils/thumbnails.ts',
   'src/utils/popoverPosition.ts',
   'src/shaders/webgl2Runner.ts',
@@ -44,6 +46,9 @@ const REQUIRED_PATHS = [
   'src/components/PresetPreviewPopover.tsx',
   'src/components/ImagePalettePopover.tsx',
   'macos/WallpaperHelper.swift',
+  'windows/FocusLabHelper/FocusLabHelper.csproj',
+  'windows/FocusLabHelper/Program.cs',
+  'protocol/focuslab-helper-v1.json',
   'public/lumen/index.html',
   'public/lumen/js/studio-bridge.js',
   'public/THIRD_PARTY_NOTICES.md',
@@ -54,6 +59,7 @@ const REQUIRED_PATHS = [
   'scripts/generate-thumbnails.mjs',
   'scripts/build-mac-helper.mjs',
   'scripts/macos-wallpaper.mjs',
+  'scripts/package-mac-helper.mjs',
   'scripts/pack-share.mjs',
   'tests/core.test.ts',
   'tests/thumbnailsAndPopover.test.ts',

@@ -40,6 +40,9 @@ import {
   sendMacWallpaperControl,
   uploadMacLiveWallpaper,
   uploadMacStaticWallpaper,
+  requestHelperPairing,
+  completeHelperPairing,
+  wakeHelper,
   type MacWallpaperStatus,
 } from './utils/macosWallpaper';
 import { isolatesCanvasShortcuts } from './utils/shortcuts';
@@ -161,6 +164,7 @@ export default function App() {
   const [isApplyingMacLive, setIsApplyingMacLive] = useState(false);
   const [macLiveStageText, setMacLiveStageText] = useState<string | null>(null);
   const [isControllingMac, setIsControllingMac] = useState(false);
+  const [isPairingHelper, setIsPairingHelper] = useState(false);
   const macLiveAbortRef = useRef<AbortController | null>(null);
 
   const isExportBusy =
@@ -296,17 +300,17 @@ export default function App() {
   }, [refreshMacosStatus]);
 
   useEffect(() => {
-    if (!exportOpen || !macosStatus.supported) return;
+    if (!exportOpen || document.visibilityState !== 'visible') return;
     const ctrl = new AbortController();
     void refreshMacosStatus(ctrl.signal);
     const timer = window.setInterval(() => {
-      void refreshMacosStatus();
-    }, 5000);
+      if (document.visibilityState === 'visible') void refreshMacosStatus();
+    }, 2500);
     return () => {
       ctrl.abort();
       window.clearInterval(timer);
     };
-  }, [exportOpen, macosStatus.supported, refreshMacosStatus]);
+  }, [exportOpen, macosStatus.supported, isPageVisible, refreshMacosStatus]);
 
   // Pause rendering when tab goes to background
   useEffect(() => {
@@ -1334,6 +1338,24 @@ export default function App() {
     [isControllingMac, macosStatus.supported]
   );
 
+  const handlePairHelper = useCallback(async () => {
+    if (isPairingHelper) return;
+    setIsPairingHelper(true);
+    setExportStatus(null);
+    try {
+      const pairing = await requestHelperPairing('FocusLab Studio');
+      const code = window.prompt('请在本机小助手确认窗口中确认，或输入显示的 6 位配对码：');
+      if (!code) return;
+      await completeHelperPairing(pairing.pairingId, code.trim());
+      await refreshMacosStatus();
+      setExportStatus({ type: 'success', text: '已配对本机小助手' });
+    } catch (err) {
+      setExportStatus({ type: 'error', text: err instanceof Error ? err.message : '配对失败' });
+    } finally {
+      setIsPairingHelper(false);
+    }
+  }, [isPairingHelper, refreshMacosStatus]);
+
   const handleOpenLumenNativeExport = useCallback(() => {
     setExportOpen(false);
     setDrawerOpen(false);
@@ -1429,6 +1451,7 @@ export default function App() {
         isApplyingMacLive={isApplyingMacLive}
         macLiveStageText={macLiveStageText}
         isControllingMac={isControllingMac}
+        isPairingHelper={isPairingHelper}
         onToggleOpen={() => {
           setExportOpen((v) => {
             const next = !v;
@@ -1454,6 +1477,8 @@ export default function App() {
         onApplyMacLive={() => void handleApplyMacLive()}
         onCancelMacLive={handleCancelMacLive}
         onMacControl={(action) => void handleMacControl(action)}
+        onPairHelper={() => void handlePairHelper()}
+        onWakeHelper={wakeHelper}
         onOpenLumenNativeExport={handleOpenLumenNativeExport}
       />
 

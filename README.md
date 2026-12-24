@@ -26,15 +26,21 @@ npm start
 ```
 > 如需仅启动不自动拉起浏览器，可设置环境变量 `PAPER_NO_OPEN=1`。`npm run dev` 在 5173 端口被占时会自动顺延。
 
+### 本地助手安装与撤销
+
+- macOS：运行 `npm run package:mac-helper`，打开 `release/FocusLab 壁纸小助手.app`，然后在网页卡片完成配对。该构建是本地 ad-hoc 签名，首次打开可能需要 Finder「右键 → 打开」；退出由菜单栏完成。
+- Windows：从 `FocusLabHelper-win-x64` Actions artifact 解压 `FocusLabHelper-win-x64.zip`，双击 `FocusLabHelper.exe`（目标机需 .NET 10 Desktop Runtime）。`--register-wake` / `--unregister-wake` 只管理本助手的用户级 URI；`--revoke` 清除 DPAPI 配对令牌；`--exit` 请求运行中的助手退出。
+- 任何一端都只监听 `127.0.0.1:47321`。网页关闭不停止已经运行的原生动态桌面；请在卡片或托盘/菜单栏手动停止。
+
 ---
 
 ## V2 核心功能
 
-### 1. macOS 一键设为静态 / 动态桌面壁纸（1080p & 4K 均支持，关网页仍继续运行）
-- 在 macOS 本地运行时，右上角「壁纸与导出」弹卡自动展开 **`应用到 Mac`** 标签（Windows / Linux 及纯静态预览下自动隐藏，丝毫不影响跨平台使用）：
-  - **一键设为 Mac 动态壁纸**：支持 `1080p` 与 `4K`，自动生成当前速度对应的无感循环 H.264 MP4，通过轻量原生 Swift 伴侣（纯 AppKit + AVFoundation，首次自动用本机 `swiftc` 编译到 `~/Library/Application Support/PaperShadersStudio/bin/`，不污染项目目录）硬件解码铺设在桌面图标后方、覆盖全 Spaces 与多显示器；
-  - **独立常驻 & 智能省电**：关闭浏览器和终端后动态壁纸继续丝滑运行；右上角菜单栏提供极简图标（无 Dock 图标、不占 `⌘Tab`）随时暂停/继续/停止或一键重新打开 Studio；息屏、锁屏、低电量模式或桌面被全屏/铺满窗口遮挡时自动暂停解码省电，露出桌面瞬间恢复；
-  - **一键设为 Mac 静态壁纸**：支持 `1080p` 与 `4K` 抓取当前纯净画布直接设为系统桌面壁纸，并自动收起该屏动态层。
+### 1. macOS / Windows 一键设为静态 / 动态桌面壁纸（1080p & 4K）
+- 右上角「设为 Mac / Windows 壁纸」卡片只连接独立助手 `127.0.0.1:47321`，静态 `npm run preview` 与开发服务器行为一致。首次点击“配对本机小助手”后，在助手确认窗口输入 6 位码；网页令牌按 origin 保存在 `localStorage`，助手端分别使用 macOS Keychain 或 Windows DPAPI。
+- **macOS**：`FocusLab 壁纸小助手.app` 使用 AppKit + AVFoundation，动态层覆盖全 Spaces 与多显示器，关闭网页后继续运行；仅响应用户手动的暂停、继续与停止，不做遮挡/息屏/低电量自动暂停。可运行 `npm run package:mac-helper` 生成本地 ad-hoc 签名的 Universal 2 App（未 Developer ID 签名或公证）。
+- **Windows**：从本次 Actions artifact 下载框架依赖包，目标机需已有 .NET 10 Desktop Runtime；助手注册用户级 `focuslab-helper://wake`，静态壁纸调用系统接口，动态桌面宿主封装 WorkerW 与 Win11 Progman 重建路径。Windows 桌面、Explorer 重启与 RTX 硬解仍由 XZ-PC 的 Phase 3 真机验收确认。
+- 两端共用同一份 [protocol/focuslab-helper-v1.json](./protocol/focuslab-helper-v1.json)；错误、拓扑 revision、幂等键、250 MB MP4 限制和异步 operation 状态均按协议处理。
 
 ### 2. 免选秒数 · 按速度自动决定完整一圈 · 一键输出标准 H.264 MP4
 - 切换到 **`下载文件`**（非 macOS 下为默认界面），选择 `1080p (1920×1080)` 或 `4K (3840×2160)` 后直接点击 **`一键导出完整循环 MP4`**（也可一键抓取 **4K PNG**）。

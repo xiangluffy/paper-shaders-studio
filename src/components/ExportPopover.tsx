@@ -43,6 +43,7 @@ interface ExportPopoverProps {
   isApplyingMacLive: boolean;
   macLiveStageText: string | null;
   isControllingMac: boolean;
+  isPairingHelper?: boolean;
   onToggleOpen: () => void;
   onChangeTab: (tab: ExportPopoverTab) => void;
   onChangeDisplayTarget: (target: string) => void;
@@ -54,6 +55,8 @@ interface ExportPopoverProps {
   onApplyMacLive: () => void;
   onCancelMacLive: () => void;
   onMacControl: (action: 'pause' | 'resume' | 'stop') => void;
+  onPairHelper?: () => void;
+  onWakeHelper?: () => void;
   onOpenLumenNativeExport: () => void;
 }
 
@@ -76,6 +79,7 @@ export function ExportPopover({
   isApplyingMacLive,
   macLiveStageText,
   isControllingMac,
+  isPairingHelper = false,
   onToggleOpen,
   onChangeTab,
   onChangeDisplayTarget,
@@ -87,13 +91,16 @@ export function ExportPopover({
   onApplyMacLive,
   onCancelMacLive,
   onMacControl,
+  onPairHelper,
+  onWakeHelper,
   onOpenLumenNativeExport,
 }: ExportPopoverProps) {
   const macSupported = shouldShowMacWallpaperTab(macosStatus);
   const effectiveTab: ExportPopoverTab = macSupported ? activeTab : 'download';
   const live = macSupported ? macosStatus.live : null;
   const isLiveRunning = Boolean(live?.running);
-  const isLivePaused = Boolean(live?.paused || live?.autoPaused);
+  const isLivePaused = Boolean(live?.paused);
+  const helperPlatformLabel = macosStatus.platform === 'win32' ? 'Windows' : 'Mac';
 
   const isBusy = isRecording || isCapturingPng || isApplyingMacStatic || isApplyingMacLive;
   const showTrigger = visible || isOpen || isBusy;
@@ -111,11 +118,7 @@ export function ExportPopover({
 
   const displayOptions = buildDisplayTargetOptions(macosStatus.displays);
   const liveResLabel = (live?.resolution || '4k').toUpperCase();
-  const liveStateLabel = live?.paused
-    ? '已暂停'
-    : live?.autoPaused
-      ? '省电暂停'
-      : '运行中';
+  const liveStateLabel = live?.paused ? '已暂停' : '运行中';
 
   return (
     <div
@@ -204,7 +207,7 @@ export function ExportPopover({
                 }`}
               >
                 <Monitor className="h-3.5 w-3.5" />
-                <span>应用到 Mac</span>
+                <span>设为 {helperPlatformLabel} 壁纸</span>
               </button>
               <button
                 type="button"
@@ -277,6 +280,33 @@ export function ExportPopover({
 
           {effectiveTab === 'mac' ? (
             <>
+              {!macosStatus.paired ? (
+                <div className="mt-3 rounded-xl border border-amber-300/25 bg-amber-400/[0.08] px-3 py-3">
+                  <div className="flex items-center gap-2 text-[12px] font-medium text-amber-100">
+                    <span className="h-2 w-2 rounded-full bg-amber-300" />
+                    未配对本机小助手
+                  </div>
+                  <p className="mt-1.5 text-[11px] leading-relaxed text-slate-300">
+                    点击配对后，在小助手确认窗口输入 6 位配对码。令牌仅保存于当前站点的本地存储。
+                  </p>
+                  <button
+                    type="button"
+                    disabled={isPairingHelper}
+                    onClick={onPairHelper}
+                    className="mt-2 flex w-full items-center justify-center gap-1.5 rounded-full bg-[#4F8FFF] py-2 text-[12px] font-semibold text-white disabled:opacity-50"
+                  >
+                    {isPairingHelper ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Check className="h-3.5 w-3.5" />}
+                    {isPairingHelper ? '等待配对确认…' : '配对本机小助手'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={onWakeHelper}
+                    className="mt-1.5 w-full rounded-full border border-white/[0.12] bg-white/[0.04] py-1.5 text-[11px] text-slate-300 hover:bg-white/[0.08] hover:text-white"
+                  >
+                    我已安装 · 唤起小助手
+                  </button>
+                </div>
+              ) : null}
               {/* Target display selector */}
               <div className="mt-3">
                 <div className="mb-1.5 text-[12px] text-slate-400">目标显示器</div>
@@ -288,7 +318,7 @@ export function ExportPopover({
                       <button
                         key={opt.value}
                         type="button"
-                        disabled={isBusy || displayOptions.length === 1}
+                    disabled={isBusy || !macosStatus.paired || displayOptions.length === 1}
                         onClick={() => onChangeDisplayTarget(opt.value)}
                         className={`max-w-full cursor-pointer truncate rounded-full border px-2.5 py-1 text-[11.5px] font-medium transition disabled:cursor-default ${
                           selected
@@ -355,11 +385,11 @@ export function ExportPopover({
                   <button
                     type="button"
                     onClick={onApplyMacLive}
-                    disabled={isBusy}
+                    disabled={isBusy || !macosStatus.paired}
                     className="flex w-full cursor-pointer items-center justify-center gap-1.5 rounded-full bg-[#4F8FFF] py-2.5 text-[13px] font-semibold text-[#F8FAFC] shadow-[0_6px_22px_rgba(59,130,246,0.38)] transition-all duration-150 hover:bg-[#3B82F6] active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-50"
                   >
                     <Sparkles className="h-3.5 w-3.5" />
-                    <span>一键设为 Mac 动态壁纸</span>
+                    <span>一键设为 {helperPlatformLabel} 动态壁纸</span>
                   </button>
                 )}
               </div>
@@ -367,7 +397,7 @@ export function ExportPopover({
               {/* Secondary action: One-click macOS Static Wallpaper */}
               <button
                 type="button"
-                disabled={isBusy}
+                disabled={isBusy || !macosStatus.paired}
                 onClick={onApplyMacStatic}
                 className="mt-2.5 flex w-full cursor-pointer items-center justify-center gap-1.5 rounded-full border border-white/[0.12] bg-white/[0.04] py-2.5 text-[13px] font-medium text-slate-100 transition-all duration-150 hover:bg-white/[0.09] disabled:cursor-not-allowed disabled:opacity-50"
               >
@@ -379,7 +409,7 @@ export function ExportPopover({
                 ) : (
                   <>
                     <ImageIcon className="h-3.5 w-3.5 text-slate-300" />
-                    <span>一键设为 Mac 静态壁纸 ({activeResLabel})</span>
+                    <span>一键设为 {helperPlatformLabel} 静态壁纸 ({activeResLabel})</span>
                   </>
                 )}
               </button>
@@ -545,7 +575,7 @@ export function ExportPopover({
           {/* Bottom hint */}
           <p className="mt-3 text-center text-[11px] text-slate-400/85">
             {effectiveTab === 'mac'
-              ? '原生硬解铺在桌面图标后，遮挡/锁屏自动暂停省电'
+              ? '原生硬解铺在桌面图标后，仅响应手动暂停、继续与停止'
               : '纯画布精准 16:9 · 无感单向循环标准 H.264 MP4'}
           </p>
         </div>

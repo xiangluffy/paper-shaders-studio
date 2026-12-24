@@ -3,756 +3,765 @@ import AVFoundation
 import CoreGraphics
 import CoreMedia
 import Foundation
+import ImageIO
+import Network
+import Security
 
-// MARK: - Paths & Models
-
-let kControlNotification = Notification.Name("com.papershaders.studio.control")
-let kReloadNotification = Notification.Name("com.papershaders.studio.reload")
+// Keep in sync with protocol/focuslab-helper-v1.json. No third-party runtime.
+let helperProtocol = "1.0", helperVersion = "1.0.0", helperHost = "127.0.0.1:47321"
+let liveLimit = 250 * 1024 * 1024, pngLimit = 64 * 1024 * 1024
+let controlNotification = Notification.Name("com.papershaders.studio.control")
+let reloadNotification = Notification.Name("com.papershaders.studio.reload")
 
 func appSupportDir() -> URL {
     let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
     let dir = base.appendingPathComponent("PaperShadersStudio", isDirectory: true)
-    try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
     return dir
 }
+func privateDir(_ name: String) -> URL {
+    let dir = appSupportDir().appendingPathComponent(name, isDirectory: true)
+    try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+    return dir
+}
+func now() -> String { ISO8601DateFormatter().string(from: Date()) }
+func jsonData(_ value: Any) -> Data { (try? JSONSerialization.data(withJSONObject: value, options: [.sortedKeys, .withoutEscapingSlashes])) ?? Data("{}".utf8) }
+func printJSON(_ value: Any) { print(String(data: jsonData(value), encoding: .utf8) ?? "{}") }
 
-func pidFileURL() -> URL { appSupportDir().appendingPathComponent("daemon.pid") }
-func stateFileURL() -> URL { appSupportDir().appendingPathComponent("state.json") }
-func liveConfigURL() -> URL { appSupportDir().appendingPathComponent("live-config.json") }
-
-struct DisplayInfo: Codable {
-    let id: String
-    let name: String
-    let width: Int
-    let height: Int
-    let scale: Double
-    let isMain: Bool
+struct HelperFailure: Error {
+    let code: String
+    let message: String
+    var status = 400
+    var retryable = false
+    var json: [String: Any] { ["code": code, "message": message, "retryable": retryable] }
+}
+func allowedOrigin(_ value: String) -> Bool {
+    // Native/curl clients have no Origin. They still need a valid bearer token.
+    if value.isEmpty { return true }
+    if value == "https://focuslab.cv" || value == "https://www.focuslab.cv" { return true }
+    guard let parts = URLComponents(string: value), parts.scheme == "http",
+          parts.host == "127.0.0.1" || parts.host == "localhost", let port = parts.port,
+          (1...65535).contains(port), value == "http://\(parts.host!):\(port)" else { return false }
+    return true
+}
+func validWakeURL(_ url: URL) -> Bool {
+    guard url.scheme == "focuslab-helper", url.user == nil, url.password == nil, url.port == nil else { return false }
+    return (url.host == "wake" && (url.path.isEmpty || url.path == "/")) ||
+        ((url.host == nil || url.host == "") && url.path == "/wake")
+}
+func randomSecret(bytes: Int) throws -> String {
+    var data = Data(count: bytes)
+    let result = data.withUnsafeMutableBytes { SecRandomCopyBytes(kSecRandomDefault, bytes, $0.baseAddress!) }
+    guard result == errSecSuccess else { throw HelperFailure(code: "helper_error", message: "Secure randomness unavailable.", status: 500) }
+    return data.base64EncodedString().replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "=", with: "")
+}
+func secureEqual(_ a: String, _ b: String) -> Bool {
+    let lhs = Array(a.utf8), rhs = Array(b.utf8)
+    guard lhs.count == rhs.count else { return false }
+    var difference: UInt8 = 0
+    for index in lhs.indices { difference |= lhs[index] ^ rhs[index] }
+    return difference == 0
 }
 
-struct DesktopImageInfo: Codable {
-    let id: String
-    let imagePath: String?
-}
-
-struct LiveConfig: Codable {
-    var videoPath: String
-    var target: String
-    var resolution: String
-    var presetTitle: String
-    var studioUrl: String?
-    var paused: Bool?
-}
-
-struct DaemonState: Codable {
-    var running: Bool
-    var paused: Bool
-    var autoPaused: Bool
-    var autoPauseReason: String?
-    var resolution: String
-    var presetTitle: String
-    var target: String
-    var videoPath: String
-    var updatedAt: Double
-    var pid: Int32?
-}
-
-struct StaticResult: Codable {
-    let ok: Bool
-    let displays: [DisplayInfo]
-}
-
-struct ErrorPayload: Codable {
-    let ok: Bool
-    let error: String
-}
-
-func printJSON<T: Encodable>(_ value: T) {
-    let encoder = JSONEncoder()
-    encoder.outputFormatting = [.withoutEscapingSlashes]
-    if let data = try? encoder.encode(value), let str = String(data: data, encoding: .utf8) {
-        print(str)
+// Tokens are bound to an exact Origin and stored only in this device's Keychain.
+final class PairingStore {
+    private var testTokens: [String: String]?
+    init(testTokens: [String: String]? = nil) { self.testTokens = testTokens }
+    private func query(_ origin: String) -> [String: Any] {
+        [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: "cv.focuslab.helper.pairing.v1",
+         kSecAttrAccount as String: origin, kSecAttrSynchronizable as String: false]
     }
-}
-
-func exitWithError(_ message: String, code: Int32 = 1) -> Never {
-    printJSON(ErrorPayload(ok: false, error: message))
-    exit(code)
-}
-
-func screenDisplayID(_ screen: NSScreen) -> CGDirectDisplayID {
-    if let num = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber {
-        return CGDirectDisplayID(num.uint32Value)
+    func token(for origin: String) -> String? {
+        if let tokens = testTokens { return tokens[origin] }
+        var q = query(origin); q[kSecReturnData as String] = true; q[kSecMatchLimit as String] = kSecMatchLimitOne
+        var result: CFTypeRef?
+        guard SecItemCopyMatching(q as CFDictionary, &result) == errSecSuccess, let data = result as? Data else { return nil }
+        return String(data: data, encoding: .utf8)
     }
-    return 0
-}
-
-func listDisplays() -> [DisplayInfo] {
-    let screens = NSScreen.screens
-    let mainID = screens.first.map(screenDisplayID) ?? 0
-    return screens.enumerated().map { idx, screen in
-        let did = screenDisplayID(screen)
-        let scale = Double(screen.backingScaleFactor)
-        let pixelW = Int(round(screen.frame.width * screen.backingScaleFactor))
-        let pixelH = Int(round(screen.frame.height * screen.backingScaleFactor))
-        let name = screen.localizedName.isEmpty ? "显示器 \(idx + 1)" : screen.localizedName
-        return DisplayInfo(
-            id: String(did),
-            name: name,
-            width: pixelW,
-            height: pixelH,
-            scale: scale,
-            isMain: did == mainID
-        )
-    }
-}
-
-func matchingScreens(for target: String) -> [NSScreen] {
-    let screens = NSScreen.screens
-    if screens.isEmpty { return [] }
-    if target == "all" || target.isEmpty {
-        return screens
-    }
-    if target == "main" {
-        return [screens[0]]
-    }
-    let filtered = screens.filter { String(screenDisplayID($0)) == target }
-    return filtered.isEmpty ? [screens[0]] : filtered
-}
-
-func readLivePid() -> Int32? {
-    guard let raw = try? String(contentsOf: pidFileURL(), encoding: .utf8) else { return nil }
-    guard let pid = Int32(raw.trimmingCharacters(in: .whitespacesAndNewlines)), pid > 1 else {
-        try? FileManager.default.removeItem(at: pidFileURL())
+    func origin(for authorization: String) -> String? {
+        if let tokens = testTokens { return tokens.first(where: { secureEqual(authorization, "Bearer \($0.value)") })?.key }
+        var q: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: "cv.focuslab.helper.pairing.v1", kSecAttrSynchronizable as String: false,
+            kSecReturnAttributes as String: true, kSecReturnData as String: true,
+            kSecMatchLimit as String: kSecMatchLimitAll]
+        q[kSecUseAuthenticationUI as String] = kSecUseAuthenticationUIFail
+        var result: CFTypeRef?
+        guard SecItemCopyMatching(q as CFDictionary, &result) == errSecSuccess,
+              let entries = result as? [[String: Any]] else { return nil }
+        for item in entries {
+            if let data = item[kSecValueData as String] as? Data, let token = String(data: data, encoding: .utf8),
+               let origin = item[kSecAttrAccount as String] as? String, secureEqual(authorization, "Bearer \(token)") { return origin }
+        }
         return nil
     }
-    if kill(pid, 0) == 0 || errno == EPERM {
-        return pid
+    func save(_ token: String, origin: String) throws {
+        if testTokens != nil { testTokens?[origin] = token; return }
+        let q = query(origin), update = [kSecValueData as String: Data(token.utf8)]
+        let result = SecItemUpdate(q as CFDictionary, update as CFDictionary)
+        if result == errSecItemNotFound {
+            var item = q; item[kSecValueData as String] = Data(token.utf8)
+            item[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+            guard SecItemAdd(item as CFDictionary, nil) == errSecSuccess else { throw HelperFailure(code: "helper_error", message: "Could not save pairing in Keychain.", status: 500) }
+        } else if result != errSecSuccess { throw HelperFailure(code: "helper_error", message: "Could not update pairing in Keychain.", status: 500) }
     }
-    // Stale PID — clean up automatically
-    try? FileManager.default.removeItem(at: pidFileURL())
-    return nil
-}
-
-func readSavedState() -> DaemonState? {
-    guard let data = try? Data(contentsOf: stateFileURL()) else { return nil }
-    return try? JSONDecoder().decode(DaemonState.self, from: data)
-}
-
-func writeState(_ state: DaemonState) {
-    let encoder = JSONEncoder()
-    encoder.outputFormatting = [.prettyPrinted, .withoutEscapingSlashes]
-    if let data = try? encoder.encode(state) {
-        try? data.write(to: stateFileURL(), options: .atomic)
+    func revoke(_ origin: String) throws {
+        if testTokens != nil { testTokens?.removeValue(forKey: origin); return }
+        let result = SecItemDelete(query(origin) as CFDictionary)
+        guard result == errSecSuccess || result == errSecItemNotFound else { throw HelperFailure(code: "helper_error", message: "Could not revoke pairing in Keychain.", status: 500) }
     }
 }
-
-func currentStatus() -> DaemonState {
-    if let pid = readLivePid() {
-        if var st = readSavedState() {
-            st.running = true
-            st.pid = pid
-            return st
-        }
-        let cfg = (try? Data(contentsOf: liveConfigURL())).flatMap { try? JSONDecoder().decode(LiveConfig.self, from: $0) }
-        return DaemonState(
-            running: true,
-            paused: cfg?.paused ?? false,
-            autoPaused: false,
-            autoPauseReason: nil,
-            resolution: cfg?.resolution ?? "4k",
-            presetTitle: cfg?.presetTitle ?? "",
-            target: cfg?.target ?? "all",
-            videoPath: cfg?.videoPath ?? "",
-            updatedAt: Date().timeIntervalSince1970 * 1000,
-            pid: pid
-        )
+func displayID(_ screen: NSScreen) -> String { String((screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value ?? 0) }
+func displayInfos() -> [[String: Any]] {
+    NSScreen.screens.map { screen in
+        ["id": displayID(screen), "name": screen.localizedName,
+         "width": Int(round(screen.frame.width * screen.backingScaleFactor)), "height": Int(round(screen.frame.height * screen.backingScaleFactor)),
+         "scale": Double(screen.backingScaleFactor), "isMain": screen == NSScreen.screens.first]
     }
-    let prev = readSavedState()
-    return DaemonState(
-        running: false,
-        paused: false,
-        autoPaused: false,
-        autoPauseReason: nil,
-        resolution: prev?.resolution ?? "",
-        presetTitle: prev?.presetTitle ?? "",
-        target: prev?.target ?? "all",
-        videoPath: prev?.videoPath ?? "",
-        updatedAt: Date().timeIntervalSince1970 * 1000,
-        pid: nil
-    )
 }
-
-func stopRunningDaemon(waitTimeoutSec: Double = 2.5) {
-    guard let pid = readLivePid() else { return }
-    DistributedNotificationCenter.default().postNotificationName(
-        kControlNotification,
-        object: "stop",
-        userInfo: nil,
-        deliverImmediately: true
-    )
-    let deadline = Date().addingTimeInterval(waitTimeoutSec)
-    while Date() < deadline {
-        if kill(pid, 0) != 0 && errno == ESRCH {
-            break
-        }
-        Thread.sleep(forTimeInterval: 0.05)
-    }
-    if kill(pid, 0) == 0 {
-        kill(pid, SIGTERM)
-        let sigDeadline = Date().addingTimeInterval(1.0)
-        while Date() < sigDeadline {
-            if kill(pid, 0) != 0 && errno == ESRCH { break }
-            Thread.sleep(forTimeInterval: 0.05)
-        }
-    }
-    if kill(pid, 0) == 0 {
-        kill(pid, SIGKILL)
-    }
-    try? FileManager.default.removeItem(at: pidFileURL())
-    var st = currentStatus()
-    st.running = false
-    st.paused = false
-    st.autoPaused = false
-    st.pid = nil
-    st.updatedAt = Date().timeIntervalSince1970 * 1000
-    writeState(st)
+func targetScreens(_ target: String) throws -> [NSScreen] {
+    let screens = NSScreen.screens
+    guard !screens.isEmpty else { throw HelperFailure(code: "display_not_found", message: "No displays are available.", status: 409, retryable: true) }
+    if target == "all" { return screens }; if target == "main" { return [screens[0]] }
+    guard let screen = screens.first(where: { displayID($0) == target }) else { throw HelperFailure(code: "display_not_found", message: "The selected display is no longer connected.", status: 409, retryable: true) }
+    return [screen]
 }
-
-func daemonCoversAnyScreen(targetScreens: [NSScreen]) -> Bool {
-    guard readLivePid() != nil else { return false }
-    guard let st = readSavedState() else { return true }
-    if st.target == "all" || st.target.isEmpty { return true }
-    let liveScreens = matchingScreens(for: st.target)
-    let liveIDs = Set(liveScreens.map(screenDisplayID))
-    return targetScreens.contains { liveIDs.contains(screenDisplayID($0)) }
+struct Assignment: Codable {
+    var mode: String
+    var path: String
+    var resolution: String
+    var presetTitle: String
+    var paused: Bool
+    var operationID: String
+    var fallbackPath: String?
+    var lastError: String?
 }
-
-// MARK: - Live Desktop Daemon
+struct SavedModel: Codable { var revision: Int; var assignments: [String: Assignment] }
 
 final class DesktopPlayerSlot {
-    let displayID: CGDirectDisplayID
-    let window: NSWindow
-    let player: AVQueuePlayer
-    let looper: AVPlayerLooper
-    let layer: AVPlayerLayer
-
-    init(screen: NSScreen, videoURL: URL) {
-        self.displayID = screenDisplayID(screen)
-
-        let win = NSWindow(
-            contentRect: screen.frame,
-            styleMask: [.borderless],
-            backing: .buffered,
-            defer: false
-        )
+    let window: NSWindow, player: AVQueuePlayer, looper: AVPlayerLooper
+    private let layer: AVPlayerLayer
+    private var observation: NSKeyValueObservation?
+    init(screen: NSScreen, videoURL: URL, failure: @escaping (String) -> Void) {
+        let win = NSWindow(contentRect: screen.frame, styleMask: [.borderless], backing: .buffered, defer: false)
         win.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopWindow)))
-        win.ignoresMouseEvents = true
-        win.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle, .fullScreenAuxiliary]
-        win.isOpaque = true
-        win.backgroundColor = .black
-        win.hasShadow = false
-        win.canHide = false
-        win.isReleasedWhenClosed = false
-        win.setFrame(screen.frame, display: true)
-
-        let contentView = NSView(frame: NSRect(origin: .zero, size: screen.frame.size))
-        contentView.wantsLayer = true
-        contentView.layer?.backgroundColor = NSColor.black.cgColor
-        win.contentView = contentView
-
-        let item = AVPlayerItem(url: videoURL)
-        let queuePlayer = AVQueuePlayer()
-        queuePlayer.isMuted = true
-        queuePlayer.actionAtItemEnd = .none
-        queuePlayer.preventsDisplaySleepDuringVideoPlayback = false
-        let playerLooper = AVPlayerLooper(player: queuePlayer, templateItem: item)
-
-        let playerLayer = AVPlayerLayer(player: queuePlayer)
-        playerLayer.frame = contentView.bounds
-        playerLayer.autoresizingMask = [.layerWidthSizable, .layerHeightSizable]
-        playerLayer.videoGravity = .resizeAspectFill
-        playerLayer.backgroundColor = NSColor.black.cgColor
-        contentView.layer?.addSublayer(playerLayer)
-
-        self.window = win
-        self.player = queuePlayer
-        self.looper = playerLooper
-        self.layer = playerLayer
-
-        win.orderBack(nil)
-    }
-
-    func updateFrame(for screen: NSScreen) {
-        window.setFrame(screen.frame, display: true)
-        layer.frame = window.contentView?.bounds ?? NSRect(origin: .zero, size: screen.frame.size)
-    }
-
-    func setPlaying(_ playing: Bool) {
-        if playing {
-            if player.rate == 0 {
-                player.play()
-            }
-        } else {
-            if player.rate != 0 {
-                player.pause()
-            }
+        win.ignoresMouseEvents = true; win.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle, .fullScreenAuxiliary]
+        win.isOpaque = true; win.backgroundColor = .black; win.hasShadow = false; win.canHide = false; win.isReleasedWhenClosed = false
+        let view = NSView(frame: NSRect(origin: .zero, size: screen.frame.size)); view.wantsLayer = true; view.layer?.backgroundColor = NSColor.black.cgColor; win.contentView = view
+        let item = AVPlayerItem(url: videoURL), queue = AVQueuePlayer()
+        queue.isMuted = true; queue.actionAtItemEnd = .none; queue.preventsDisplaySleepDuringVideoPlayback = false
+        let loop = AVPlayerLooper(player: queue, templateItem: item), playerLayer = AVPlayerLayer(player: queue)
+        playerLayer.frame = view.bounds; playerLayer.autoresizingMask = [.layerWidthSizable, .layerHeightSizable]
+        playerLayer.videoGravity = .resizeAspectFill; playerLayer.backgroundColor = NSColor.black.cgColor; view.layer?.addSublayer(playerLayer)
+        window = win; player = queue; looper = loop; layer = playerLayer
+        observation = loop.observe(\.status, options: [.new]) { loop, _ in
+            if loop.status == .failed { DispatchQueue.main.async { failure(loop.error?.localizedDescription ?? "Video playback failed.") } }
         }
     }
+    func show(playing: Bool) { if playing { player.play() } else { player.pause() }; window.orderBack(nil) }
+    func updateFrame(_ screen: NSScreen) { window.setFrame(screen.frame, display: true); layer.frame = window.contentView?.bounds ?? .zero }
+    func tearDown() { observation = nil; player.pause(); looper.disableLooping(); player.removeAllItems(); layer.removeFromSuperlayer(); window.orderOut(nil); window.close() }
+}
 
-    func tearDown() {
-        player.pause()
-        looper.disableLooping()
-        player.removeAllItems()
-        layer.removeFromSuperlayer()
-        window.orderOut(nil)
-        window.close()
+final class Operation {
+    let id = UUID().uuidString
+    let kind: String, origin: String, key: String, fingerprint: String, topology: String, target: String, title: String, resolution: String
+    let parentID: String?
+    let createdAt = now()
+    var updatedAt = now(), state = "queued"
+    var error: HelperFailure?
+    var action: String?
+    var file: URL?
+    var terminal: Bool { ["completed", "failed", "cancelled"].contains(state) }
+    var json: [String: Any] {
+        var result: [String: Any] = ["id": id, "kind": kind, "state": state, "createdAt": createdAt, "updatedAt": updatedAt]
+        if let error = error { result["error"] = error.json }; return result
+    }
+    init(kind: String, request: HTTPRequest, topology: String, target: String, bodyFingerprint: String = "") {
+        self.kind = kind; origin = request.origin; key = request.headers["idempotency-key"] ?? ""; fingerprint = request.fingerprint + bodyFingerprint
+        self.topology = topology; self.target = target; title = request.query["presetTitle"] ?? ""; resolution = request.query["resolution"] ?? "4k"; parentID = request.headers["x-focuslab-operation-id"]
+    }
+}
+
+// Strict HTTP framing. Headers and authorization are checked before any file is opened.
+struct HTTPRequest {
+    var method: String, path: String
+    var query: [String: String], headers: [String: String]
+    var length: Int
+    var origin: String { headers["origin"] ?? "" }
+    var fingerprint: String { "\(method) \(path)?\(query.sorted(by: { $0.key < $1.key })) \(length) \(headers["content-type"] ?? "") \(headers["x-focuslab-operation-id"] ?? "")" }
+    static func parse(_ data: Data) throws -> HTTPRequest {
+        guard let text = String(data: data, encoding: .utf8), !text.contains("\0") else { throw HelperFailure(code: "helper_error", message: "Invalid HTTP headers.") }
+        let lines = text.components(separatedBy: "\r\n"), first = (text.components(separatedBy: "\r\n").first ?? "").split(separator: " ", omittingEmptySubsequences: false)
+        guard first.count == 3, first[2] == "HTTP/1.1", ["GET", "POST", "OPTIONS"].contains(String(first[0])), first[1].hasPrefix("/"), !first[1].hasPrefix("//"),
+              let url = URLComponents(string: String(first[1])), url.scheme == nil, url.host == nil, url.fragment == nil else { throw HelperFailure(code: "helper_error", message: "Invalid HTTP request.") }
+        var headers: [String: String] = [:]
+        for line in lines.dropFirst() where !line.isEmpty {
+            guard !line.hasPrefix(" "), !line.hasPrefix("\t"), let colon = line.firstIndex(of: ":") else { throw HelperFailure(code: "helper_error", message: "Malformed HTTP header.") }
+            let key = String(line[..<colon]).lowercased()
+            guard !key.isEmpty, key.utf8.allSatisfy({ (97...122).contains($0) || (48...57).contains($0) || $0 == 45 }), headers[key] == nil else { throw HelperFailure(code: "helper_error", message: "Duplicate or invalid HTTP header.") }
+            let value = line[line.index(after: colon)...].trimmingCharacters(in: .whitespaces)
+            guard !value.contains("\r"), !value.contains("\n") else { throw HelperFailure(code: "helper_error", message: "Invalid header value.") }; headers[key] = value
+        }
+        guard headers["host"] == helperHost else { throw HelperFailure(code: "invalid_host", message: "Host must be exactly \(helperHost).", status: 403) }
+        guard allowedOrigin(headers["origin"] ?? "") else { throw HelperFailure(code: "origin_forbidden", message: "Origin is not allowed.", status: 403) }
+        guard headers["transfer-encoding"] == nil, headers["expect"] == nil else { throw HelperFailure(code: "helper_error", message: "Chunked requests and Expect are not supported.") }
+        let rawLength = headers["content-length"] ?? "0"
+        guard !rawLength.isEmpty, rawLength.utf8.allSatisfy({ (48...57).contains($0) }), let length = Int(rawLength), length >= 0 else { throw HelperFailure(code: "helper_error", message: "Invalid Content-Length.") }
+        if first[0] == "POST" && headers["content-length"] == nil { throw HelperFailure(code: "helper_error", message: "Content-Length is required.", status: 411) }
+        if first[0] != "POST" && length != 0 { throw HelperFailure(code: "helper_error", message: "Unexpected request body.") }
+        var query: [String: String] = [:]
+        for item in url.queryItems ?? [] { guard query[item.name] == nil else { throw HelperFailure(code: "helper_error", message: "Duplicate query parameter.") }; query[item.name] = item.value ?? "" }
+        return HTTPRequest(method: String(first[0]), path: url.path, query: query, headers: headers, length: length)
+    }
+}
+struct HTTPReply { var status = 200; var data: Any?; var error: HelperFailure?; var operationID: String? }
+enum RequestGate { case receive(Operation?); case reply(HTTPReply) }
+
+final class HTTPConnection {
+    private let connection: NWConnection, queue = DispatchQueue(label: "cv.focuslab.helper.http.connection")
+    private weak var app: WallpaperDaemonDelegate?
+    private var buffer = Data(), request: HTTPRequest?, operation: Operation?, file: FileHandle?, fileURL: URL?
+    private var received = 0, completed = false
+    private var timer: DispatchSourceTimer?
+    private let requestID = UUID().uuidString
+    var onClose: (() -> Void)?
+    init(_ connection: NWConnection, app: WallpaperDaemonDelegate) { self.connection = connection; self.app = app }
+    func start() {
+        connection.stateUpdateHandler = { [weak self] state in
+            if case .failed = state { self?.close(abandoned: true) }; if case .cancelled = state { self?.close(abandoned: true) }
+        }
+        connection.start(queue: queue)
+        let timer = DispatchSource.makeTimerSource(queue: queue); timer.schedule(deadline: .now() + 15)
+        timer.setEventHandler { [weak self] in self?.send(HTTPReply(status: 408, error: HelperFailure(code: "helper_error", message: "Request timed out.", status: 408, retryable: true))) }
+        timer.resume(); self.timer = timer; receive()
+    }
+    private func receive() {
+        connection.receive(minimumIncompleteLength: 1, maximumLength: 64 * 1024) { [weak self] data, _, done, error in
+            guard let self = self, !self.completed else { return }
+            do {
+                if let data = data, !data.isEmpty { try self.consume(data) }; if self.completed { return }
+                if error != nil || done { self.close(abandoned: true); return }; self.receive()
+            } catch let failure as HelperFailure { self.send(HTTPReply(status: failure.status, error: failure)) }
+            catch { self.send(HTTPReply(status: 500, error: HelperFailure(code: "helper_error", message: "Could not receive request.", status: 500))) }
+        }
+    }
+    private func consume(_ data: Data) throws {
+        if request == nil {
+            buffer.append(data)
+            guard let range = buffer.range(of: Data("\r\n\r\n".utf8)) else {
+                if buffer.count > 16 * 1024 { throw HelperFailure(code: "payload_too_large", message: "HTTP headers are too large.", status: 413) }; return
+            }
+            guard range.lowerBound <= 16 * 1024 else { throw HelperFailure(code: "payload_too_large", message: "HTTP headers are too large.", status: 413) }
+            let parsed = try HTTPRequest.parse(buffer.subdata(in: 0..<range.lowerBound)); request = parsed
+            guard let app = app else { throw HelperFailure(code: "helper_error", message: "Helper is stopping.", status: 503) }
+            switch DispatchQueue.main.sync(execute: { app.gate(parsed) }) {
+            case .reply(let reply): send(reply); return
+            case .receive(let op):
+                operation = op
+                if let op = op {
+                    let url = privateDir("incoming").appendingPathComponent("\(op.id).part")
+                    guard FileManager.default.createFile(atPath: url.path, contents: nil, attributes: [.posixPermissions: 0o600]) else { throw HelperFailure(code: "helper_error", message: "Could not create an upload file.", status: 500) }
+                    fileURL = url; file = try FileHandle(forWritingTo: url); DispatchQueue.main.sync { op.file = url }
+                }
+            }
+            let trailing = buffer.subdata(in: range.upperBound..<buffer.count); buffer.removeAll(keepingCapacity: false)
+            timer?.schedule(deadline: .now() + 300); try consumeBody(trailing)
+        } else { try consumeBody(data) }
+    }
+    private func consumeBody(_ data: Data) throws {
+        guard let request = request else { return }
+        if let op = operation, DispatchQueue.main.sync(execute: { op.terminal }) { send(HTTPReply(status: 409, error: HelperFailure(code: "invalid_state", message: "The upload was cancelled.", status: 409), operationID: op.id)); return }
+        guard data.count <= request.length - received else { throw HelperFailure(code: "helper_error", message: "Request body exceeds Content-Length.") }; received += data.count
+        if let file = file { try file.write(contentsOf: data) } else { buffer.append(data) }
+        guard received == request.length else { return }; try file?.close(); file = nil
+        guard let app = app else { close(abandoned: true); return }
+        let reply = DispatchQueue.main.sync { app.finish(request, operation: operation, body: buffer, file: fileURL) }
+        operation = nil; fileURL = nil; send(reply)
+    }
+    private func send(_ reply: HTTPReply) {
+        guard !completed else { return }; completed = true; timer?.cancel(); timer = nil; try? file?.close(); file = nil
+        if let op = operation { DispatchQueue.main.async { [weak app] in app?.abandon(op, failure: reply.error) }; operation = nil }
+        if let url = fileURL { try? FileManager.default.removeItem(at: url); fileURL = nil }
+        var envelope: [String: Any] = ["ok": reply.error == nil, "requestId": requestID]
+        if let data = reply.data { envelope["data"] = data }; if let id = reply.operationID { envelope["operationId"] = id }
+        if var error = reply.error?.json { error["requestId"] = requestID; envelope["error"] = error }
+        let body = reply.status == 204 ? Data() : jsonData(envelope)
+        var headers = "HTTP/1.1 \(reply.status) \(reply.status == 200 ? "OK" : reply.status == 202 ? "Accepted" : reply.status == 204 ? "No Content" : "Error")\r\n"
+        headers += "Content-Type: application/json; charset=utf-8\r\nContent-Length: \(body.count)\r\nConnection: close\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nX-FocusLab-Protocol: \(helperProtocol)\r\nVary: Origin\r\n"
+        if let origin = request?.origin, !origin.isEmpty, allowedOrigin(origin) {
+            headers += "Access-Control-Allow-Origin: \(origin)\r\nAccess-Control-Allow-Methods: GET, POST, OPTIONS\r\n"
+            headers += "Access-Control-Allow-Headers: Authorization, Content-Type, X-FocusLab-Protocol, Idempotency-Key, X-FocusLab-Topology-Revision, X-FocusLab-Operation-Id\r\nAccess-Control-Expose-Headers: X-FocusLab-Protocol, X-FocusLab-Operation-Id\r\n"
+            if request?.headers["access-control-request-private-network"] == "true" { headers += "Access-Control-Allow-Private-Network: true\r\n" }
+        }
+        if let id = reply.operationID { headers += "X-FocusLab-Operation-Id: \(id)\r\n" }; headers += "\r\n"
+        connection.send(content: Data(headers.utf8) + body, completion: .contentProcessed { [weak self] _ in self?.close(abandoned: false) })
+    }
+    private func close(abandoned: Bool) {
+        if abandoned && !completed { completed = true; if let op = operation { DispatchQueue.main.async { [weak app] in app?.abandon(op, failure: nil) } }; operation = nil }
+        timer?.cancel(); timer = nil; try? file?.close(); file = nil
+        if let url = fileURL { try? FileManager.default.removeItem(at: url); fileURL = nil }
+        connection.cancel(); let callback = onClose; onClose = nil; callback?()
+    }
+}
+final class HelperHTTPServer {
+    private var listener: NWListener?, connections: [UUID: HTTPConnection] = [:]
+    private let queue = DispatchQueue(label: "cv.focuslab.helper.http.listener")
+    func start(app: WallpaperDaemonDelegate) throws {
+        let params = NWParameters.tcp; params.requiredLocalEndpoint = .hostPort(host: .ipv4(.loopback), port: 47321)
+        params.allowLocalEndpointReuse = false; params.includePeerToPeer = false
+        let listener = try NWListener(using: params)
+        listener.newConnectionHandler = { [weak self, weak app] connection in
+            guard let self = self, let app = app, self.connections.count < 16 else { connection.cancel(); return }
+            let id = UUID(), session = HTTPConnection(connection, app: app); self.connections[id] = session
+            session.onClose = { [weak self] in self?.queue.async { [weak self] in self?.connections.removeValue(forKey: id) } }; session.start()
+        }
+        listener.stateUpdateHandler = { state in
+            if case .failed(let error) = state {
+                let occupied = error == NWError.posix(.EADDRINUSE)
+                printJSON(["ok": false, "error": ["code": occupied ? "port_in_use" : "helper_error", "message": occupied ? "Port 47321 is already in use." : "Could not start the loopback listener.", "retryable": true]])
+                DispatchQueue.main.async { NSApp.terminate(nil) }
+            }
+        }
+        self.listener = listener; listener.start(queue: queue)
+    }
+    func stop() { listener?.cancel(); listener = nil }
+}
+
+final class PairingChallenge {
+    let id = UUID().uuidString, origin: String, code: String, expires = Date().addingTimeInterval(120)
+    var approved = false, attempts = 0
+    init(origin: String) throws {
+        self.origin = origin
+        var random: UInt32 = 0
+        repeat {
+            guard SecRandomCopyBytes(kSecRandomDefault, MemoryLayout<UInt32>.size, &random) == errSecSuccess else { throw HelperFailure(code: "helper_error", message: "Secure randomness unavailable.", status: 500) }
+        } while random >= UInt32.max - UInt32.max % 1_000_000
+        code = String(format: "%06u", random % 1_000_000)
     }
 }
 
 final class WallpaperDaemonDelegate: NSObject, NSApplicationDelegate {
-    private var slots: [DesktopPlayerSlot] = []
-    private var config: LiveConfig?
-    private var statusItem: NSStatusItem?
-    private var occlusionTimer: Timer?
-    private var sigTermSource: DispatchSourceSignal?
-    private var sigIntSource: DispatchSourceSignal?
-
-    private var userPaused = false
-    private var systemAsleep = false
-    private var screenLocked = false
-    private var lowPowerMode = false
-    private var occluded = false
-
-    private var autoPaused: Bool {
-        systemAsleep || screenLocked || lowPowerMode || occluded
-    }
-
-    private var autoPauseReason: String? {
-        if systemAsleep { return "sleep" }
-        if screenLocked { return "locked" }
-        if lowPowerMode { return "low-power" }
-        if occluded { return "occluded" }
-        return nil
-    }
+    private let credentials: PairingStore
+    private let server = HelperHTTPServer()
+    private var assignments: [String: Assignment] = [:], slots: [String: DesktopPlayerSlot] = [:], operations: [String: Operation] = [:]
+    private var operationOrder: [String] = [], activeID: String?, stateRevision = 0, topologyRevision = UUID().uuidString
+    private var topologySignature = Data(), updatedAt = now(), statusItem: NSStatusItem?, signals: [DispatchSourceSignal] = []
+    private var challenge: PairingChallenge?, pairingPanel: NSPanel?, pairingLabel: NSTextField?, challengeTimer: Timer?
+    private let modelURL = appSupportDir().appendingPathComponent("helper-model-v1.json")
+    init(credentials: PairingStore = PairingStore()) { self.credentials = credentials; super.init() }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        NSApp.setActivationPolicy(.accessory)
-
-        // Ensure single instance
-        if let existing = readLivePid(), existing != getpid() {
-            stopRunningDaemon(waitTimeoutSec: 2.0)
+        NSApp.setActivationPolicy(.accessory); topologySignature = jsonData(displayInfos())
+        restoreModel(); setupObservers(); setupMenu()
+        do { try server.start(app: self) } catch {
+            printJSON(["ok": false, "error": ["code": "port_in_use", "message": "Could not bind 127.0.0.1:47321.", "retryable": true]])
+            NSApp.terminate(nil); return
         }
-        try? "\(getpid())\n".write(to: pidFileURL(), atomically: true, encoding: .utf8)
-
-        lowPowerMode = ProcessInfo.processInfo.isLowPowerModeEnabled
-
-        setupSignalHandlers()
-        setupStatusItem()
-        setupObservers()
-        reloadFromDisk()
-
-        occlusionTimer = Timer.scheduledTimer(withTimeInterval: 2.0, repeats: true) { [weak self] _ in
-            self?.checkOcclusion()
+        for sig in [SIGTERM, SIGINT] {
+            signal(sig, SIG_IGN); let source = DispatchSource.makeSignalSource(signal: sig, queue: .main)
+            source.setEventHandler { NSApp.terminate(nil) }; source.resume(); signals.append(source)
         }
+        try? "\(getpid())\n".write(to: appSupportDir().appendingPathComponent("daemon.pid"), atomically: true, encoding: .utf8)
+        if CommandLine.arguments.contains("--daemon") { legacyReload() }; changed()
     }
-
-    private func setupSignalHandlers() {
-        signal(SIGTERM, SIG_IGN)
-        signal(SIGINT, SIG_IGN)
-
-        let termSrc = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
-        termSrc.setEventHandler { [weak self] in
-            self?.shutdownAndExit()
-        }
-        termSrc.resume()
-        self.sigTermSource = termSrc
-
-        let intSrc = DispatchSource.makeSignalSource(signal: SIGINT, queue: .main)
-        intSrc.setEventHandler { [weak self] in
-            self?.shutdownAndExit()
-        }
-        intSrc.resume()
-        self.sigIntSource = intSrc
+    func applicationWillTerminate(_ notification: Notification) {
+        server.stop(); for slot in slots.values { slot.tearDown() }
+        for op in operations.values where !op.terminal { if let file = op.file { try? FileManager.default.removeItem(at: file) } }
+        let url = appSupportDir().appendingPathComponent("daemon.pid")
+        if (try? String(contentsOf: url, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)) == String(getpid()) { try? FileManager.default.removeItem(at: url) }
     }
-
-    private func setupStatusItem() {
-        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-        if let button = item.button {
-            if let sym = NSImage(systemSymbolName: "sparkles", accessibilityDescription: "Paper Shaders Studio") {
-                sym.isTemplate = true
-                button.image = sym
-            } else {
-                button.title = "✦"
-            }
-            button.toolTip = "Paper Shaders Studio 动态壁纸"
-        }
-        self.statusItem = item
-        rebuildMenu()
+    func application(_ application: NSApplication, open urls: [URL]) {
+        // Wake-only. URI queries and fragments cannot reach pairing or control.
+        if urls.contains(where: validWakeURL) { rebuildMenu() }
     }
-
     private func setupObservers() {
-        let dnc = DistributedNotificationCenter.default()
-        dnc.addObserver(self, selector: #selector(handleControlNotification(_:)), name: kControlNotification, object: nil)
-        dnc.addObserver(self, selector: #selector(handleReloadNotification(_:)), name: kReloadNotification, object: nil)
-
-        let wnc = NSWorkspace.shared.notificationCenter
-        wnc.addObserver(self, selector: #selector(handleSleep), name: NSWorkspace.screensDidSleepNotification, object: nil)
-        wnc.addObserver(self, selector: #selector(handleWake), name: NSWorkspace.screensDidWakeNotification, object: nil)
-        wnc.addObserver(self, selector: #selector(handleSleep), name: NSWorkspace.willSleepNotification, object: nil)
-        wnc.addObserver(self, selector: #selector(handleWake), name: NSWorkspace.didWakeNotification, object: nil)
-        wnc.addObserver(self, selector: #selector(handleSessionResign), name: NSWorkspace.sessionDidResignActiveNotification, object: nil)
-        wnc.addObserver(self, selector: #selector(handleSessionActive), name: NSWorkspace.sessionDidBecomeActiveNotification, object: nil)
-
-        let nc = NotificationCenter.default
-        nc.addObserver(self, selector: #selector(handleScreenChange), name: NSApplication.didChangeScreenParametersNotification, object: nil)
-        nc.addObserver(self, selector: #selector(handlePowerStateChange), name: NSNotification.Name.NSProcessInfoPowerStateDidChange, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(screenChanged), name: NSApplication.didChangeScreenParametersNotification, object: nil)
+        DistributedNotificationCenter.default().addObserver(self, selector: #selector(legacyControl(_:)), name: controlNotification, object: nil)
+        DistributedNotificationCenter.default().addObserver(self, selector: #selector(legacyReload), name: reloadNotification, object: nil)
     }
-
-    @objc private func handleControlNotification(_ note: Notification) {
-        let action = (note.object as? String) ?? ""
-        DispatchQueue.main.async { [weak self] in
-            guard let self = self else { return }
-            switch action {
-            case "pause":
-                self.userPaused = true
-                self.applyPlaybackState()
-            case "resume":
-                self.userPaused = false
-                self.applyPlaybackState()
-            case "stop":
-                self.shutdownAndExit()
-            default:
-                break
-            }
+    private func applyUserPlayback() {
+        for (id, slot) in slots { if assignments[id]?.paused == true { slot.player.pause() } else { slot.player.play() } }; changed()
+    }
+    @objc private func screenChanged() {
+        let signature = jsonData(displayInfos()); guard signature != topologySignature else { return }
+        topologySignature = signature; topologyRevision = UUID().uuidString
+        let connected = Set(NSScreen.screens.map(displayID))
+        for id in Array(slots.keys) where !connected.contains(id) { slots.removeValue(forKey: id)?.tearDown() }
+        for screen in NSScreen.screens {
+            let id = displayID(screen)
+            if let slot = slots[id] { slot.updateFrame(screen) }
+            else if let assignment = assignments[id], assignment.mode == "live", assignment.lastError == nil { makeSlot(screen: screen, assignment: assignment) }
+        }; changed()
+    }
+    private func makeSlot(screen: NSScreen, assignment: Assignment) {
+        let id = displayID(screen)
+        guard FileManager.default.fileExists(atPath: assignment.path) else { assignments[id]?.lastError = "The saved video is missing."; return }
+        let expectedPath = assignment.path
+        let slot = DesktopPlayerSlot(screen: screen, videoURL: URL(fileURLWithPath: assignment.path)) { [weak self] message in
+            guard let self = self, self.assignments[id]?.path == expectedPath else { return }
+            self.assignments[id]?.lastError = message; self.slots.removeValue(forKey: id)?.tearDown(); self.changed()
         }
+        slots.removeValue(forKey: id)?.tearDown(); slots[id] = slot; slot.show(playing: !assignment.paused)
     }
-
-    @objc private func handleReloadNotification(_ note: Notification) {
-        DispatchQueue.main.async { [weak self] in
-            self?.reloadFromDisk()
+    private func restoreModel() {
+        guard let data = try? Data(contentsOf: modelURL), let saved = try? JSONDecoder().decode(SavedModel.self, from: data) else { return }
+        stateRevision = saved.revision; assignments = saved.assignments
+        if !CommandLine.arguments.contains("--no-restore") {
+            for screen in NSScreen.screens { if let assignment = assignments[displayID(screen)], assignment.mode == "live" { makeSlot(screen: screen, assignment: assignment) } }
+        } else { assignments = [:] }
+    }
+    private func changed() {
+        stateRevision += 1; updatedAt = now()
+        if let data = try? JSONEncoder().encode(SavedModel(revision: stateRevision, assignments: assignments)) { try? data.write(to: modelURL, options: .atomic) }
+        try? jsonData(legacyStatus()).write(to: appSupportDir().appendingPathComponent("state.json"), options: .atomic); rebuildMenu()
+    }
+    private func state(for id: String) -> String {
+        if let error = assignments[id]?.lastError, !error.isEmpty { return "error" }
+        if slots[id] != nil { return assignments[id]?.paused == true ? "paused" : "running" }; return "idle"
+    }
+    private func globalState() -> String {
+        if let id = activeID, let op = operations[id], !op.terminal {
+            if op.kind == "control", op.action == "stop" { return "stopping" }
+            return op.state == "uploading" ? "uploading" : "applying"
         }
+        let states = NSScreen.screens.map { state(for: displayID($0)) }
+        if states.contains("error") { return "error" }; if states.contains("running") { return "running" }; if states.contains("paused") { return "paused" }; return "idle"
     }
-
-    @objc private func handleSleep() {
-        systemAsleep = true
-        applyPlaybackState()
-    }
-
-    @objc private func handleWake() {
-        systemAsleep = false
-        applyPlaybackState()
-    }
-
-    @objc private func handleSessionResign() {
-        screenLocked = true
-        applyPlaybackState()
-    }
-
-    @objc private func handleSessionActive() {
-        screenLocked = false
-        applyPlaybackState()
-    }
-
-    @objc private func handlePowerStateChange() {
-        lowPowerMode = ProcessInfo.processInfo.isLowPowerModeEnabled
-        applyPlaybackState()
-    }
-
-    @objc private func handleScreenChange() {
-        reloadFromDisk()
-    }
-
-    private func reloadFromDisk() {
-        guard let data = try? Data(contentsOf: liveConfigURL()),
-              let cfg = try? JSONDecoder().decode(LiveConfig.self, from: data) else {
-            return
+    func status(origin: String) -> [String: Any] {
+        let displays = displayInfos().map { info -> [String: Any] in
+            var display = info; let id = info["id"] as! String
+            display["state"] = state(for: id); display["lastError"] = assignments[id]?.lastError as Any? ?? NSNull()
+            if let assignment = assignments[id] { display["mode"] = assignment.mode; display["resolution"] = assignment.resolution; display["presetTitle"] = assignment.presetTitle }; return display
         }
-        let videoURL = URL(fileURLWithPath: cfg.videoPath)
-        guard FileManager.default.fileExists(atPath: videoURL.path) else {
-            return
+        return ["protocol": helperProtocol, "version": helperVersion, "platform": "darwin", "paired": credentials.token(for: origin) != nil,
+                "state": globalState(), "stateRevision": stateRevision, "displayTopologyRevision": topologyRevision, "updatedAt": updatedAt,
+                "displays": displays, "activeOperation": activeID as Any? ?? NSNull()]
+    }
+    private func legacyStatus() -> [String: Any] {
+        let active = assignments.sorted(by: { $0.key < $1.key }).first { $0.value.mode == "live" }, assignment = assignments.sorted(by: { $0.key < $1.key }).first { $0.value.mode == "live" }?.value
+        return ["running": !slots.isEmpty, "paused": !slots.isEmpty && !slots.keys.contains(where: { state(for: $0) == "running" }),
+                "resolution": assignment?.resolution ?? "", "presetTitle": assignment?.presetTitle ?? "", "target": assignments.count > 1 ? "all" : active?.key ?? "all",
+                "videoPath": assignment?.path ?? "", "updatedAt": Date().timeIntervalSince1970 * 1000, "pid": getpid()]
+    }
+    private func authenticate(_ request: HTTPRequest) throws {
+        guard let token = credentials.token(for: request.origin), request.headers["authorization"].map({ secureEqual($0, "Bearer \(token)") }) == true else { throw HelperFailure(code: "unauthorized", message: "Pair this origin with the desktop helper.", status: 401) }
+    }
+    private func normalizedRequest(_ original: HTTPRequest) -> HTTPRequest {
+        var request = original
+        if original.origin.isEmpty, let authorization = original.headers["authorization"], let origin = credentials.origin(for: authorization) {
+            request.headers["origin"] = origin
         }
-
-        self.config = cfg
-        if let explicitPause = cfg.paused {
-            self.userPaused = explicitPause
-        }
-
-        let targetScreens = matchingScreens(for: cfg.target)
-        let newSlots = targetScreens.map { DesktopPlayerSlot(screen: $0, videoURL: videoURL) }
-
-        // Start playback on new slots before tearing down old ones for seamless hot-swap
-        let shouldPlay = !userPaused && !autoPaused
-        for slot in newSlots {
-            slot.setPlaying(shouldPlay)
-        }
-
-        let oldSlots = self.slots
-        self.slots = newSlots
-        for old in oldSlots {
-            old.tearDown()
-        }
-
-        persistState()
-        rebuildMenu()
+        return request
     }
-
-    private func applyPlaybackState() {
-        let shouldPlay = !userPaused && !autoPaused
-        for slot in slots {
-            slot.setPlaying(shouldPlay)
-        }
-        persistState()
-        rebuildMenu()
+    private func mutationCheck(_ request: HTTPRequest) throws {
+        guard let key = request.headers["idempotency-key"], (8...128).contains(key.count), key.utf8.allSatisfy({ (33...126).contains($0) }) else { throw HelperFailure(code: "invalid_state", message: "A valid Idempotency-Key is required.") }
+        guard request.headers["x-focuslab-topology-revision"] == topologyRevision else { throw HelperFailure(code: "display_topology_changed", message: "Refresh display status before retrying.", status: 409, retryable: true) }
     }
-
-    private func checkOcclusion() {
-        if slots.isEmpty || systemAsleep || screenLocked { return }
-        guard let infoList = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else {
-            return
-        }
-        let myPid = Int(getpid())
-        var normalWindowRects: [CGRect] = []
-
-        for info in infoList {
-            let layer = (info[kCGWindowLayer as String] as? Int) ?? -1
-            if layer != 0 { continue }
-            let ownerPid = (info[kCGWindowOwnerPID as String] as? Int) ?? 0
-            if ownerPid == myPid { continue }
-            let alpha = (info[kCGWindowAlpha as String] as? Double) ?? 1.0
-            if alpha < 0.96 { continue }
-            if let boundsDict = info[kCGWindowBounds as String] as? NSDictionary,
-               let rect = CGRect(dictionaryRepresentation: boundsDict),
-               rect.width > 200, rect.height > 200 {
-                normalWindowRects.append(rect)
-            }
-        }
-
-        let allOccluded = slots.allSatisfy { slot in
-            let screenBounds = CGDisplayBounds(slot.displayID)
-            let screenArea = screenBounds.width * screenBounds.height
-            guard screenArea > 0 else { return false }
-            return normalWindowRects.contains { winRect in
-                let inter = screenBounds.intersection(winRect)
-                if inter.isNull { return false }
-                let coverage = (inter.width * inter.height) / screenArea
-                return coverage >= 0.92
-            }
-        }
-
-        if allOccluded != occluded {
-            occluded = allOccluded
-            applyPlaybackState()
-        }
-    }
-
-    private func persistState() {
-        let cfg = config
-        let state = DaemonState(
-            running: true,
-            paused: userPaused,
-            autoPaused: autoPaused,
-            autoPauseReason: autoPauseReason,
-            resolution: cfg?.resolution ?? "4k",
-            presetTitle: cfg?.presetTitle ?? "",
-            target: cfg?.target ?? "all",
-            videoPath: cfg?.videoPath ?? "",
-            updatedAt: Date().timeIntervalSince1970 * 1000,
-            pid: getpid()
-        )
-        writeState(state)
-    }
-
-    private func rebuildMenu() {
-        guard let item = statusItem else { return }
-        let menu = NSMenu()
-
-        let resLabel = (config?.resolution.uppercased() ?? "4K")
-        let titleLabel = config?.presetTitle.isEmpty == false ? config!.presetTitle : "动态壁纸"
-        let statusPrefix: String
-        if userPaused {
-            statusPrefix = "已暂停"
-        } else if autoPaused {
-            statusPrefix = "省电暂停"
-        } else {
-            statusPrefix = "运行中"
-        }
-
-        let summaryItem = NSMenuItem(title: "\(statusPrefix) · \(resLabel) · \(titleLabel)", action: nil, keyEquivalent: "")
-        summaryItem.isEnabled = false
-        menu.addItem(summaryItem)
-        menu.addItem(NSMenuItem.separator())
-
-        let toggleTitle = userPaused ? "恢复播放" : "暂停动态壁纸"
-        let toggleItem = NSMenuItem(title: toggleTitle, action: #selector(menuTogglePause), keyEquivalent: "")
-        toggleItem.target = self
-        menu.addItem(toggleItem)
-
-        let stopItem = NSMenuItem(title: "停止动态壁纸（恢复静态桌面）", action: #selector(menuStop), keyEquivalent: "")
-        stopItem.target = self
-        menu.addItem(stopItem)
-
-        menu.addItem(NSMenuItem.separator())
-
-        let openItem = NSMenuItem(title: "打开 Paper Shaders Studio", action: #selector(menuOpenStudio), keyEquivalent: "")
-        openItem.target = self
-        menu.addItem(openItem)
-
-        item.menu = menu
-    }
-
-    @objc private func menuTogglePause() {
-        userPaused = !userPaused
-        applyPlaybackState()
-    }
-
-    @objc private func menuStop() {
-        shutdownAndExit()
-    }
-
-    @objc private func menuOpenStudio() {
-        let urlStr = config?.studioUrl ?? "http://127.0.0.1:5173"
-        if let url = URL(string: urlStr) {
-            NSWorkspace.shared.open(url)
-        }
-    }
-
-    private func shutdownAndExit() {
-        occlusionTimer?.invalidate()
-        occlusionTimer = nil
-        for slot in slots {
-            slot.tearDown()
-        }
-        slots.removeAll()
-        try? FileManager.default.removeItem(at: pidFileURL())
-        let state = DaemonState(
-            running: false,
-            paused: false,
-            autoPaused: false,
-            autoPauseReason: nil,
-            resolution: config?.resolution ?? "",
-            presetTitle: config?.presetTitle ?? "",
-            target: config?.target ?? "all",
-            videoPath: config?.videoPath ?? "",
-            updatedAt: Date().timeIntervalSince1970 * 1000,
-            pid: nil
-        )
-        writeState(state)
-        NSApp.terminate(nil)
-        exit(0)
-    }
-}
-
-// MARK: - CLI Entrypoint
-
-func argValue(_ flag: String, in args: [String]) -> String? {
-    guard let idx = args.firstIndex(of: flag), idx + 1 < args.count else { return nil }
-    return args[idx + 1]
-}
-
-let args = Array(CommandLine.arguments.dropFirst())
-let cmd = args.first ?? "--status"
-
-switch cmd {
-case "--list-displays":
-    printJSON(listDisplays())
-
-case "--get-desktop-images":
-    let items = NSScreen.screens.map { screen -> DesktopImageInfo in
-        let did = String(screenDisplayID(screen))
-        let url = NSWorkspace.shared.desktopImageURL(for: screen)
-        return DesktopImageInfo(id: did, imagePath: url?.path)
-    }
-    printJSON(items)
-
-case "--status":
-    printJSON(currentStatus())
-
-case "--set-static":
-    guard let imagePath = argValue("--image", in: args), !imagePath.isEmpty else {
-        exitWithError("缺少 --image 参数")
-    }
-    let imageURL = URL(fileURLWithPath: imagePath)
-    guard FileManager.default.fileExists(atPath: imageURL.path) else {
-        exitWithError("静态壁纸文件不存在：\(imagePath)")
-    }
-    let target = argValue("--target", in: args) ?? "all"
-    let keepLive = args.contains("--keep-live")
-    let screens = matchingScreens(for: target)
-    if screens.isEmpty {
-        exitWithError("未找到可用的 macOS 显示器")
-    }
-    if !keepLive && daemonCoversAnyScreen(targetScreens: screens) {
-        stopRunningDaemon(waitTimeoutSec: 2.5)
-    }
-    let options: [NSWorkspace.DesktopImageOptionKey: Any] = [
-        .imageScaling: NSImageScaling.scaleProportionallyUpOrDown.rawValue,
-        .allowClipping: true,
-    ]
-    let allInfo = listDisplays()
-    var applied: [DisplayInfo] = []
-    for screen in screens {
+    func gate(_ original: HTTPRequest) -> RequestGate {
+        let request = normalizedRequest(original)
         do {
-            try NSWorkspace.shared.setDesktopImageURL(imageURL, for: screen, options: options)
-            let did = String(screenDisplayID(screen))
-            if let info = allInfo.first(where: { $0.id == did }) {
-                applied.append(info)
+            if request.method == "OPTIONS" {
+                guard ["GET", "POST"].contains(request.headers["access-control-request-method"] ?? "") else { throw HelperFailure(code: "origin_forbidden", message: "Invalid preflight method.", status: 403) }
+                let allowed = Set(["authorization", "content-type", "x-focuslab-protocol", "idempotency-key", "x-focuslab-topology-revision", "x-focuslab-operation-id"])
+                let wanted = (request.headers["access-control-request-headers"] ?? "").split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces).lowercased() }
+                guard wanted.allSatisfy({ allowed.contains($0) }) else { throw HelperFailure(code: "origin_forbidden", message: "Invalid preflight headers.", status: 403) }; return .reply(HTTPReply(status: 204))
             }
-        } catch {
-            exitWithError("设置静态壁纸失败：\(error.localizedDescription)")
+            guard request.headers["x-focuslab-protocol"] == helperProtocol else { throw HelperFailure(code: "protocol_version_unsupported", message: "Protocol 1.0 is required.", status: 426) }
+            if (request.method == "GET" && request.path == "/health") || (request.method == "POST" && ["/pair/request", "/pair/complete"].contains(request.path)) {
+                guard request.length <= 8 * 1024 else { throw HelperFailure(code: "payload_too_large", message: "Pairing request is too large.", status: 413) }; return .receive(nil)
+            }
+            try authenticate(request); if request.method == "GET" { return .receive(nil) }
+            try mutationCheck(request)
+            if let kind = ["/wallpaper/static": "static", "/wallpaper/live": "live", "/wallpaper/fallback-frame": "fallback-frame"][request.path] {
+                guard request.headers["content-type"]?.lowercased() == (kind == "live" ? "video/mp4" : "image/png"), request.length > 0 else { throw HelperFailure(code: "invalid_media", message: "A raw PNG or H.264 MP4 upload is required.", status: 415) }
+                guard request.length <= (kind == "live" ? liveLimit : pngLimit) else { throw HelperFailure(code: "payload_too_large", message: "Upload exceeds the media size limit.", status: 413) }
+                if kind == "live" && !["1080p", "4k"].contains(request.query["resolution"] ?? "4k") { throw HelperFailure(code: "invalid_media", message: "Resolution must be 1080p or 4k.") }
+                let target = request.query["target"] ?? "all"; _ = try targetScreens(target)
+                if let previous = operations.values.first(where: { $0.origin == request.origin && $0.key == request.headers["idempotency-key"] }) {
+                    guard previous.fingerprint == request.fingerprint else { throw HelperFailure(code: "invalid_state", message: "Idempotency key was already used for a different request.", status: 409) }; return .reply(HTTPReply(status: 202, data: previous.json, operationID: previous.id))
+                }
+                guard activeID == nil else { throw HelperFailure(code: "busy", message: "Another wallpaper operation is active.", status: 409, retryable: true) }
+                if kind == "fallback-frame" { try validateParent(request.headers["x-focuslab-operation-id"], origin: request.origin, target: target) }
+                let op = Operation(kind: kind, request: request, topology: topologyRevision, target: target)
+                addOperation(op); op.state = "uploading"; activeID = op.id; changed(); return .receive(op)
+            }
+            guard request.length <= 8 * 1024 else { throw HelperFailure(code: "payload_too_large", message: "Control request is too large.", status: 413) }; return .receive(nil)
+        } catch let failure as HelperFailure { return .reply(HTTPReply(status: failure.status, error: failure)) }
+        catch { return .reply(HTTPReply(status: 500, error: HelperFailure(code: "helper_error", message: "Could not accept request.", status: 500))) }
+    }
+    private func parseBody(_ body: Data) throws -> [String: Any] {
+        guard let object = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any] else { throw HelperFailure(code: "invalid_state", message: "A JSON object is required.") }; return object
+    }
+    func finish(_ original: HTTPRequest, operation: Operation?, body: Data, file: URL?) -> HTTPReply {
+        let request = normalizedRequest(original)
+        do {
+            if request.method == "GET", request.path == "/health" { return HTTPReply(data: ["ok": true, "protocol": helperProtocol, "version": helperVersion, "platform": "darwin", "paired": credentials.token(for: request.origin) != nil]) }
+            if request.method == "POST", request.path == "/pair/request" { return try requestPairing(request, body: body) }
+            if request.method == "POST", request.path == "/pair/complete" { return try completePairing(request, body: body) }
+            try authenticate(request)
+            if request.method == "GET", request.path == "/status" { return HTTPReply(data: status(origin: request.origin)) }
+            if request.method == "GET", request.path.hasPrefix("/operations/") {
+                let id = String(request.path.dropFirst("/operations/".count)); guard let op = operations[id], op.origin == request.origin else { throw HelperFailure(code: "invalid_state", message: "Operation was not found.", status: 404) }; return HTTPReply(data: op.json, operationID: op.id)
+            }
+            try mutationCheck(request)
+            if let op = operation, let file = file {
+                guard !op.terminal else { return HTTPReply(status: 202, data: op.json, operationID: op.id) }
+                op.file = file; op.state = "applying"; op.updatedAt = now(); changed(); validateAndApply(op); return HTTPReply(status: 202, data: op.json, operationID: op.id)
+            }
+            if request.path == "/pair/revoke", request.method == "POST" {
+                if let id = activeID, let op = operations[id], op.origin == request.origin { abandon(op, failure: nil) }
+                try credentials.revoke(request.origin); changed(); return HTTPReply(data: ["revoked": true])
+            }
+            if request.path.hasPrefix("/operations/"), request.path.hasSuffix("/cancel"), request.method == "POST" {
+                let id = String(request.path.dropFirst("/operations/".count).dropLast("/cancel".count))
+                guard let op = operations[id], op.origin == request.origin else { throw HelperFailure(code: "invalid_state", message: "Operation was not found.", status: 404) }
+                if !op.terminal { abandon(op, failure: nil) }; return HTTPReply(data: op.json, operationID: op.id)
+            }
+            if request.path == "/wallpaper/control", request.method == "POST" {
+                let json = try parseBody(body)
+                guard let action = json["action"] as? String, ["pause", "resume", "stop"].contains(action) else { throw HelperFailure(code: "invalid_state", message: "Control must be pause, resume, or stop.") }
+                let target = json["target"] as? String ?? "all"; _ = try targetScreens(target)
+                let fingerprint = String(data: jsonData(json), encoding: .utf8) ?? ""
+                if let previous = operations.values.first(where: { $0.origin == request.origin && $0.key == request.headers["idempotency-key"] }) {
+                    guard previous.fingerprint == request.fingerprint + fingerprint else { throw HelperFailure(code: "invalid_state", message: "Idempotency key was already used.", status: 409) }; return HTTPReply(data: previous.json, operationID: previous.id)
+                }
+                guard activeID == nil else { throw HelperFailure(code: "busy", message: "Another operation is active.", status: 409, retryable: true) }
+                let op = Operation(kind: "control", request: request, topology: topologyRevision, target: target, bodyFingerprint: fingerprint)
+                op.action = action; addOperation(op); activeID = op.id; op.state = "applying"; changed()
+                do { try control(action, target: target); complete(op) } catch let failure as HelperFailure { abandon(op, failure: failure) }
+                return HTTPReply(data: op.json, operationID: op.id)
+            }
+            throw HelperFailure(code: "invalid_state", message: "Endpoint was not found.", status: 404)
+        } catch let failure as HelperFailure { if let op = operation { abandon(op, failure: failure) }; return HTTPReply(status: failure.status, error: failure, operationID: operation?.id) }
+        catch { let failure = HelperFailure(code: "helper_error", message: "Request failed.", status: 500); if let op = operation { abandon(op, failure: failure) }; return HTTPReply(status: 500, error: failure) }
+    }
+    private func addOperation(_ op: Operation) {
+        operations[op.id] = op; operationOrder.append(op.id)
+        while operationOrder.count > 128 { let id = operationOrder.removeFirst(); if operations[id]?.terminal == true { operations.removeValue(forKey: id) } }
+    }
+    func abandon(_ op: Operation, failure: HelperFailure?) {
+        guard !op.terminal else { return }; op.state = failure == nil ? "cancelled" : "failed"; op.error = failure; op.updatedAt = now()
+        if activeID == op.id { activeID = nil }; if let file = op.file { try? FileManager.default.removeItem(at: file); op.file = nil }; changed()
+    }
+    private func complete(_ op: Operation) { op.state = "completed"; op.updatedAt = now(); op.file = nil; if activeID == op.id { activeID = nil }; changed(); pruneMedia() }
+    private func validateParent(_ id: String?, origin: String, target: String) throws {
+        guard let id = id, let parent = operations[id], parent.origin == origin, parent.kind == "live", parent.state == "completed" else { throw HelperFailure(code: "invalid_state", message: "Fallback frame requires a completed live operation.", status: 409) }
+        guard try targetScreens(target).map(displayID).allSatisfy({ assignments[$0]?.operationID == id && assignments[$0]?.mode == "live" }) else { throw HelperFailure(code: "invalid_state", message: "The live wallpaper was replaced on a selected display.", status: 409) }
+    }
+    private func validateAndApply(_ op: Operation) {
+        guard let file = op.file else { return }; let live = op.kind == "live", resolution = op.resolution
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            var failure: HelperFailure?
+            do { if live { try validateVideo(file, resolution: resolution) } else { try validatePNG(file) } }
+            catch let error as HelperFailure { failure = error }
+            catch { failure = HelperFailure(code: "invalid_media", message: "Media could not be decoded.") }
+            DispatchQueue.main.async {
+                guard let self = self, !op.terminal else { return }; if let failure = failure { self.abandon(op, failure: failure); return }
+                do {
+                    guard op.topology == self.topologyRevision else { throw HelperFailure(code: "display_topology_changed", message: "Displays changed during upload.", status: 409, retryable: true) }
+                    if op.kind == "fallback-frame" { try self.validateParent(op.parentID, origin: op.origin, target: op.target) }
+                    let screens = try targetScreens(op.target), destination = privateDir("helper-media").appendingPathComponent("\(op.id).\(live ? "mp4" : "png")")
+                    try FileManager.default.moveItem(at: file, to: destination); op.file = destination
+                    if live {
+                        for screen in screens {
+                            let assignment = Assignment(mode: "live", path: destination.path, resolution: op.resolution, presetTitle: op.title, paused: false, operationID: op.id)
+                            self.assignments[displayID(screen)] = assignment; self.makeSlot(screen: screen, assignment: assignment)
+                        }
+                    } else {
+                        try applyDesktopImage(destination, screens: screens)
+                        for screen in screens {
+                            let id = displayID(screen)
+                            if op.kind == "fallback-frame" { self.assignments[id]?.fallbackPath = destination.path }
+                            else { self.slots.removeValue(forKey: id)?.tearDown(); self.assignments[id] = Assignment(mode: "static", path: destination.path, resolution: pngResolution(destination), presetTitle: op.title, paused: false, operationID: op.id) }
+                        }
+                    }; self.complete(op)
+                } catch let error as HelperFailure { self.abandon(op, failure: error) }
+                catch { self.abandon(op, failure: HelperFailure(code: "helper_error", message: "Could not apply wallpaper.", status: 500)) }
+            }
         }
     }
-    printJSON(StaticResult(ok: true, displays: applied))
-
-case "--pause", "--resume":
-    let action = cmd == "--pause" ? "pause" : "resume"
-    let wantPaused = action == "pause"
-    guard readLivePid() != nil else {
-        printJSON(currentStatus())
-        exit(0)
+    private func control(_ action: String, target: String) throws {
+        let screens = try targetScreens(target), liveIDs = try targetScreens(target).map(displayID).filter { assignments[$0]?.mode == "live" }
+        if action != "stop" && liveIDs.isEmpty { throw HelperFailure(code: "invalid_state", message: "No live wallpaper is active on the selected displays.", status: 409) }
+        for id in liveIDs {
+            if action == "stop" {
+                slots.removeValue(forKey: id)?.tearDown()
+                if let fallback = assignments[id]?.fallbackPath, let old = assignments[id] { assignments[id] = Assignment(mode: "static", path: fallback, resolution: old.resolution, presetTitle: old.presetTitle, paused: false, operationID: old.operationID) }
+                else { assignments.removeValue(forKey: id) }
+            } else {
+                assignments[id]?.paused = action == "pause"
+                if action == "resume", let screen = screens.first(where: { displayID($0) == id }), slots[id] == nil, var assignment = assignments[id] { assignment.lastError = nil; assignments[id] = assignment; makeSlot(screen: screen, assignment: assignment) }
+            }
+        }; applyUserPlayback()
     }
-    DistributedNotificationCenter.default().postNotificationName(
-        kControlNotification,
-        object: action,
-        userInfo: nil,
-        deliverImmediately: true
-    )
-    let deadline = Date().addingTimeInterval(1.5)
-    while Date() < deadline {
-        let st = currentStatus()
-        if st.paused == wantPaused { break }
-        Thread.sleep(forTimeInterval: 0.04)
+    private func pruneMedia() {
+        let retained = Set(assignments.values.flatMap { [$0.path, $0.fallbackPath].compactMap { $0 } })
+        for file in (try? FileManager.default.contentsOfDirectory(at: privateDir("helper-media"), includingPropertiesForKeys: nil)) ?? [] {
+            if !retained.contains(file.path), UUID(uuidString: file.deletingPathExtension().lastPathComponent) != nil { try? FileManager.default.removeItem(at: file) }
+        }
     }
-    printJSON(currentStatus())
-
-case "--reload":
-    guard readLivePid() != nil else {
-        printJSON(currentStatus())
-        exit(0)
+    private func requestPairing(_ request: HTTPRequest, body: Data) throws -> HTTPReply {
+        _ = try parseBody(body)
+        if let challenge = challenge, challenge.expires > Date() { throw HelperFailure(code: "busy", message: "A native pairing request is already open.", status: 409, retryable: true) }
+        closePairing(); let challenge = try PairingChallenge(origin: request.origin); self.challenge = challenge
+        let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 460, height: 240), styleMask: [.titled], backing: .buffered, defer: false)
+        panel.title = "Pair FocusLab Helper"; panel.isReleasedWhenClosed = false; panel.level = .floating
+        let label = NSTextField(wrappingLabelWithString: "Allow this client to control your wallpaper?\n\n\(request.origin.isEmpty ? "Native application (no browser Origin)" : request.origin)\n\nConfirm below to reveal your six-digit pairing code.")
+        label.frame = NSRect(x: 24, y: 78, width: 412, height: 140); panel.contentView?.addSubview(label); pairingLabel = label
+        let deny = NSButton(title: "Deny", target: self, action: #selector(denyPairing)); deny.frame = NSRect(x: 242, y: 24, width: 88, height: 32); panel.contentView?.addSubview(deny)
+        let allow = NSButton(title: "Allow", target: self, action: #selector(allowPairing)); allow.frame = NSRect(x: 336, y: 24, width: 100, height: 32); panel.contentView?.addSubview(allow)
+        pairingPanel = panel; panel.center(); panel.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true)
+        challengeTimer = Timer.scheduledTimer(withTimeInterval: 120, repeats: false) { [weak self] _ in self?.closePairing() }
+        return HTTPReply(data: ["pairingId": challenge.id, "expiresAt": ISO8601DateFormatter().string(from: challenge.expires)])
     }
-    let beforeTs = readSavedState()?.updatedAt ?? 0
-    DistributedNotificationCenter.default().postNotificationName(
-        kReloadNotification,
-        object: nil,
-        userInfo: nil,
-        deliverImmediately: true
-    )
-    let deadline = Date().addingTimeInterval(2.0)
-    while Date() < deadline {
-        if let st = readSavedState(), st.updatedAt > beforeTs { break }
-        Thread.sleep(forTimeInterval: 0.05)
+    @objc private func allowPairing() {
+        guard let challenge = challenge, challenge.expires > Date() else { closePairing(); return }; challenge.approved = true
+        pairingLabel?.stringValue = "\(challenge.origin)\n\nPairing code: \(challenge.code)\n\nEnter this code on the website before the pairing request expires."
     }
-    printJSON(currentStatus())
+    @objc private func denyPairing() { closePairing() }
+    private func closePairing() { challengeTimer?.invalidate(); challengeTimer = nil; challenge = nil; pairingPanel?.orderOut(nil); pairingPanel?.close(); pairingPanel = nil; pairingLabel = nil }
+    private func completePairing(_ request: HTTPRequest, body: Data) throws -> HTTPReply {
+        let json = try parseBody(body)
+        guard let challenge = challenge, challenge.origin == request.origin, challenge.expires > Date(), challenge.approved,
+              json["pairingId"] as? String == challenge.id, let code = json["code"] as? String else { throw HelperFailure(code: "unauthorized", message: "Approve the native pairing request and enter its code.", status: 401) }
+        challenge.attempts += 1
+        guard code.count == 6, secureEqual(code, challenge.code) else { if challenge.attempts >= 5 { closePairing() }; throw HelperFailure(code: "unauthorized", message: "Pairing code is invalid or expired.", status: 401) }
+        let token = try randomSecret(bytes: 32); try credentials.save(token, origin: request.origin); closePairing(); changed(); return HTTPReply(data: ["token": token])
+    }
+    private func setupMenu() {
+        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+        item.button?.image = NSImage(systemSymbolName: "sparkles", accessibilityDescription: "FocusLab Helper"); item.button?.image?.isTemplate = true; item.button?.toolTip = "FocusLab Helper"; statusItem = item; rebuildMenu()
+    }
+    private func rebuildMenu() {
+        guard let item = statusItem else { return }; let menu = NSMenu(), summary = NSMenuItem(title: "FocusLab · \(globalState())", action: nil, keyEquivalent: ""); summary.isEnabled = false
+        menu.addItem(summary); menu.addItem(.separator())
+        for (title, action) in [("Pause live wallpaper", #selector(menuPause)), ("Resume live wallpaper", #selector(menuResume)), ("Stop live wallpaper", #selector(menuStop)), ("Open FocusLab", #selector(menuOpen)), ("Quit helper", #selector(menuQuit))] { let entry = NSMenuItem(title: title, action: action, keyEquivalent: ""); entry.target = self; menu.addItem(entry) }; item.menu = menu
+    }
+    @objc private func menuPause() { try? control("pause", target: "all") }
+    @objc private func menuResume() { try? control("resume", target: "all") }
+    @objc private func menuStop() { try? control("stop", target: "all") }
+    @objc private func menuOpen() { NSWorkspace.shared.open(URL(string: "https://focuslab.cv")!) }
+    @objc private func menuQuit() { NSApp.terminate(nil) }
+    @objc private func legacyControl(_ notification: Notification) { if let action = notification.object as? String, ["pause", "resume", "stop"].contains(action) { try? control(action, target: "all") } }
+    @objc private func legacyReload() {
+        guard let data = try? Data(contentsOf: appSupportDir().appendingPathComponent("live-config.json")), let config = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+              let path = config["videoPath"] as? String, FileManager.default.fileExists(atPath: path), let screens = try? targetScreens(config["target"] as? String ?? "all") else { return }
+        for screen in screens {
+            let assignment = Assignment(mode: "live", path: path, resolution: config["resolution"] as? String ?? "4k", presetTitle: config["presetTitle"] as? String ?? "", paused: config["paused"] as? Bool ?? false, operationID: "legacy")
+            assignments[displayID(screen)] = assignment; makeSlot(screen: screen, assignment: assignment)
+        }; changed()
+    }
+    func protocolSelfTests() {
+        let token = String(repeating: "test", count: 12)
+        let app = WallpaperDaemonDelegate(credentials: PairingStore(testTokens: ["http://localhost:5173": token]))
+        let raw = "GET /status HTTP/1.1\r\nHost: 127.0.0.1:47321\r\nX-FocusLab-Protocol: 1.0\r\nAuthorization: Bearer \(token)"
+        let native = try! HTTPRequest.parse(Data(raw.utf8))
+        if case .receive = app.gate(native) {} else { preconditionFailure("Native valid bearer rejected") }
+        let response = app.finish(native, operation: nil, body: Data(), file: nil)
+        precondition(response.status == 200 && response.error == nil)
+        precondition((response.data as? [String: Any])?["paired"] as? Bool == true)
+        var emptyOrigin = native; emptyOrigin.headers["origin"] = ""
+        if case .receive = app.gate(emptyOrigin) {} else { preconditionFailure("Empty Origin was not normalized") }
+        var wrong = native; wrong.headers["authorization"] = "Bearer wrong"
+        if case .reply(let failure) = app.gate(wrong) { precondition(failure.error?.code == "unauthorized") } else { preconditionFailure("Wrong bearer accepted") }
+        wrong.headers.removeValue(forKey: "authorization")
+        if case .reply(let failure) = app.gate(wrong) { precondition(failure.error?.code == "unauthorized") } else { preconditionFailure("Missing bearer accepted") }
+        var browser = native; browser.headers["origin"] = "https://focuslab.cv"
+        if case .reply(let failure) = app.gate(browser) { precondition(failure.error?.code == "unauthorized") } else { preconditionFailure("Cross-origin token accepted") }
+        // Sleep/session notifications cannot alter a user's explicit pause intent.
+        app.assignments["self-test"] = Assignment(mode: "live", path: "", resolution: "1080p", presetTitle: "", paused: true, operationID: "test")
+        app.setupObservers()
+        for paused in [true, false] {
+            app.assignments["self-test"]?.paused = paused
+            for name in [NSWorkspace.willSleepNotification, NSWorkspace.didWakeNotification, NSWorkspace.screensDidSleepNotification,
+                         NSWorkspace.screensDidWakeNotification, NSWorkspace.sessionDidResignActiveNotification, NSWorkspace.sessionDidBecomeActiveNotification] {
+                NSWorkspace.shared.notificationCenter.post(name: name, object: nil)
+            }
+            precondition(app.assignments["self-test"]?.paused == paused && app.stateRevision == 0)
+        }
+        NotificationCenter.default.removeObserver(app); DistributedNotificationCenter.default().removeObserver(app)
+    }
+}
 
-case "--stop":
-    stopRunningDaemon(waitTimeoutSec: 2.5)
-    printJSON(currentStatus())
+func validatePNG(_ url: URL) throws {
+    let handle = try FileHandle(forReadingFrom: url); defer { try? handle.close() }
+    guard try handle.read(upToCount: 8) == Data([137, 80, 78, 71, 13, 10, 26, 10]),
+          let source = CGImageSourceCreateWithURL(url as CFURL, nil), CGImageSourceGetCount(source) == 1,
+          let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+          let width = properties[kCGImagePropertyPixelWidth] as? Int, let height = properties[kCGImagePropertyPixelHeight] as? Int,
+          (width == 1920 && height == 1080) || (width == 3840 && height == 2160),
+          CGImageSourceCreateImageAtIndex(source, 0, [kCGImageSourceShouldCacheImmediately: true] as CFDictionary) != nil else {
+        throw HelperFailure(code: "invalid_media", message: "Expected a decodable 1920×1080 or 3840×2160 PNG.", status: 415)
+    }
+}
+func pngResolution(_ url: URL) -> String {
+    guard let source = CGImageSourceCreateWithURL(url as CFURL, nil), let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any] else { return "4k" }
+    return properties[kCGImagePropertyPixelWidth] as? Int == 1920 ? "1080p" : "4k"
+}
+func validateVideo(_ url: URL, resolution: String) throws {
+    let handle = try FileHandle(forReadingFrom: url); defer { try? handle.close() }
+    let header = try handle.read(upToCount: 12) ?? Data()
+    guard header.count == 12, header.subdata(in: 4..<8) == Data("ftyp".utf8) else { throw HelperFailure(code: "invalid_media", message: "Expected an MP4 container.", status: 415) }
+    let asset = AVURLAsset(url: url)
+    guard asset.isPlayable, let track = asset.tracks(withMediaType: .video).first,
+          let rawFormat = track.formatDescriptions.first, CMFormatDescriptionGetMediaSubType(rawFormat as! CMFormatDescription) == kCMVideoCodecType_H264 else {
+        throw HelperFailure(code: "invalid_media", message: "A playable H.264 video is required.", status: 415)
+    }
+    let size = track.naturalSize.applying(track.preferredTransform), duration = CMTimeGetSeconds(asset.duration)
+    let width = Int(abs(size.width).rounded()), height = Int(abs(size.height).rounded())
+    guard duration.isFinite, duration > 0, resolution == "1080p" ? (width == 1920 && height == 1080) : (width == 3840 && height == 2160) else {
+        throw HelperFailure(code: "invalid_media", message: "Video must match the selected 16:9 export resolution.", status: 415)
+    }
+}
+func applyDesktopImage(_ url: URL, screens: [NSScreen]) throws {
+    let previous = screens.map { (screen: $0, url: NSWorkspace.shared.desktopImageURL(for: $0)) }
+    let options: [NSWorkspace.DesktopImageOptionKey: Any] = [.imageScaling: NSImageScaling.scaleProportionallyUpOrDown.rawValue, .allowClipping: true]
+    do { for screen in screens { try NSWorkspace.shared.setDesktopImageURL(url, for: screen, options: options) } }
+    catch {
+        for old in previous { if let original = old.url { try? NSWorkspace.shared.setDesktopImageURL(original, for: old.screen, options: options) } }
+        throw HelperFailure(code: "helper_error", message: "macOS could not apply the desktop image.", status: 500)
+    }
+}
+func argument(_ name: String) -> String? {
+    let args = CommandLine.arguments; guard let index = args.firstIndex(of: name), index + 1 < args.count else { return nil }; return args[index + 1]
+}
+func selfTest() {
+    precondition(allowedOrigin("https://focuslab.cv")); precondition(allowedOrigin("https://www.focuslab.cv"))
+    precondition(allowedOrigin("http://127.0.0.1:5173")); precondition(allowedOrigin("http://localhost:65535"))
+    precondition(allowedOrigin(""))
+    for origin in ["null", "https://focuslab.cv.evil.test", "https://focuslab.cv/", "https://focuslab.cv:443", "http://localhost:0", "http://localhost:65536", "http://user@localhost:5173", "http://127.1:5173", "http://[::1]:5173"] { precondition(!allowedOrigin(origin), origin) }
+    precondition(validWakeURL(URL(string: "focuslab-helper://wake?token=ignored&action=stop")!)); precondition(!validWakeURL(URL(string: "focuslab-helper://apply?path=ignored")!))
+    precondition(secureEqual("abcdef", "abcdef")); precondition(!secureEqual("abcdef", "abcdeg"))
+    let valid = "GET /health HTTP/1.1\r\nHost: 127.0.0.1:47321\r\nOrigin: https://focuslab.cv\r\nX-FocusLab-Protocol: 1.0"
+    precondition((try? HTTPRequest.parse(Data(valid.utf8))) != nil)
+    for invalid in [valid + "\r\nHost: evil.test", valid.replacingOccurrences(of: "127.0.0.1:47321", with: "localhost:47321"), valid + "\r\nTransfer-Encoding: chunked", valid + "\r\nContent-Length: -1"] { precondition((try? HTTPRequest.parse(Data(invalid.utf8))) == nil) }
+    for origin in ["null", "https://unknown.example"] { precondition((try? HTTPRequest.parse(Data((valid.replacingOccurrences(of: "https://focuslab.cv", with: origin)).utf8))) == nil) }
+    WallpaperDaemonDelegate().protocolSelfTests()
+    printJSON(["ok": true, "tests": "exact origins/host, native valid/wrong/missing bearer, origin-bound tokens, wake-only URI, HTTP framing, sleep/session cannot change manual playback"])
+}
 
-case "--daemon":
-    let app = NSApplication.shared
-    let delegate = WallpaperDaemonDelegate()
-    app.delegate = delegate
-    app.run()
-
-default:
-    exitWithError("未知子命令：\(cmd)")
+let command = CommandLine.arguments.dropFirst().first ?? "--serve"
+switch command {
+case "--self-test": selfTest()
+case "--list-displays": printJSON(displayInfos())
+case "--get-desktop-images": printJSON(NSScreen.screens.map { ["id": displayID($0), "imagePath": NSWorkspace.shared.desktopImageURL(for: $0)?.path ?? ""] })
+case "--status":
+    let url = appSupportDir().appendingPathComponent("state.json")
+    var status = ((try? Data(contentsOf: url)).flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any]) ?? [:]
+    if let pid = status["pid"] as? Int32, kill(pid, 0) != 0 { status["running"] = false; status["paused"] = false }; printJSON(status)
+case "--pause", "--resume", "--stop", "--reload":
+    DistributedNotificationCenter.default().postNotificationName(command == "--reload" ? reloadNotification : controlNotification,
+        object: command == "--reload" ? nil : String(command.dropFirst(2)), userInfo: nil, deliverImmediately: true)
+    printJSON(["ok": true])
+case "--set-static":
+    do {
+        guard let path = argument("--image") else { throw HelperFailure(code: "invalid_media", message: "--image is required.") }
+        let url = URL(fileURLWithPath: path); try validatePNG(url); let screens = try targetScreens(argument("--target") ?? "all"); try applyDesktopImage(url, screens: screens)
+        if !CommandLine.arguments.contains("--keep-live") { DistributedNotificationCenter.default().postNotificationName(controlNotification, object: "stop", userInfo: nil, deliverImmediately: true) }
+        printJSON(["ok": true, "displays": displayInfos()])
+    } catch let error as HelperFailure { printJSON(["ok": false, "error": error.json]); exit(1) }
+    catch { printJSON(["ok": false, "error": "Could not apply image."]); exit(1) }
+case "--serve", "--daemon":
+    let app = NSApplication.shared, delegate = WallpaperDaemonDelegate(); app.delegate = delegate; app.run()
+default: printJSON(["ok": false, "error": "Unknown command."]); exit(1)
 }

@@ -1,23 +1,24 @@
 import type { ExportResolution } from './exporter';
+import {
+  helperClient,
+  HelperClientError,
+  wakeHelper,
+  type HelperDisplay,
+  type HelperOperation,
+  type HelperStatusData,
+} from '../helperClient';
 
-export interface MacDisplayInfo {
-  id: string;
-  name: string;
-  width: number;
-  height: number;
-  scale: number;
-  isMain: boolean;
-}
+/** Compatibility name retained for existing App wiring; the protocol is shared by Mac and Windows. */
+export type MacDisplayInfo = HelperDisplay;
 
 export interface MacLiveState {
   running: boolean;
   pid?: number;
   paused: boolean;
-  autoPaused: boolean;
   resolution: string;
   presetTitle: string;
   target: string;
-  videoPath: string;
+  videoPath?: string;
   studioUrl?: string;
   updatedAt?: string;
 }
@@ -25,151 +26,122 @@ export interface MacLiveState {
 export interface MacWallpaperStatus {
   supported: boolean;
   platform: string;
+  paired?: boolean;
+  state?: string;
+  stateRevision?: number;
+  displayTopologyRevision?: string;
   displays: MacDisplayInfo[];
   live: MacLiveState | null;
+  errorCode?: string;
 }
 
-export interface DisplayTargetOption {
-  value: string;
-  label: string;
-}
+export interface DisplayTargetOption { value: string; label: string; }
 
 export const UNSUPPORTED_MAC_STATUS: MacWallpaperStatus = {
   supported: false,
   platform: 'unknown',
+  paired: false,
   displays: [],
   live: null,
 };
 
-/**
- * Pure helper controlling whether the "应用到 Mac" tab & macOS controls are shown.
- * Always returns false on Windows, Linux, or static preview builds.
- */
 export function shouldShowMacWallpaperTab(status: MacWallpaperStatus | null | undefined): boolean {
-  return Boolean(status && status.supported === true);
+  return Boolean(status?.supported === true && (status.platform === 'darwin' || status.platform === 'win32'));
 }
 
-/**
- * Builds compact target display selector options from real NSScreen metadata.
- */
 export function buildDisplayTargetOptions(displays: MacDisplayInfo[]): DisplayTargetOption[] {
-  if (!Array.isArray(displays) || displays.length === 0) {
-    return [{ value: 'all', label: '当前显示器' }];
-  }
-  if (displays.length === 1) {
-    const only = displays[0];
-    return [{ value: 'all', label: only.name || '当前显示器' }];
-  }
-  const options: DisplayTargetOption[] = [
+  if (!Array.isArray(displays) || displays.length === 0) return [{ value: 'all', label: '当前显示器' }];
+  if (displays.length === 1) return [{ value: 'all', label: displays[0].name || '当前显示器' }];
+  return [
     { value: 'all', label: '全部显示器' },
     { value: 'main', label: '主显示器' },
+    ...displays.map((d) => ({ value: d.id, label: d.name || `显示器 ${d.id}` })),
   ];
-  for (const d of displays) {
-    options.push({
-      value: d.id,
-      label: d.name || `显示器 ${d.id}`,
-    });
-  }
-  return options;
+}
+
+function statusFromHelper(status: HelperStatusData): MacWallpaperStatus {
+  const liveDisplay = status.displays.find((d) => d.mode === 'live' || d.state === 'running' || d.state === 'paused');
+  const live = liveDisplay || status.state === 'running' || status.state === 'paused'
+    ? {
+        running: status.state === 'running' || status.state === 'paused',
+        paused: status.state === 'paused',
+        resolution: liveDisplay?.resolution || '4k',
+        presetTitle: liveDisplay?.presetTitle || '',
+        target: 'all',
+        updatedAt: status.updatedAt,
+      }
+    : null;
+  return {
+    supported: true,
+    platform: status.platform,
+    paired: status.paired,
+    state: status.state,
+    stateRevision: status.stateRevision,
+    displayTopologyRevision: status.displayTopologyRevision,
+    displays: status.displays,
+    live,
+  };
+}
+
+function errorStatus(error: unknown): MacWallpaperStatus {
+  const ua = typeof navigator !== 'undefined' ? navigator.userAgent : '';
+  const platform = /Windows/i.test(ua) ? 'win32' : /Macintosh|Mac OS X/i.test(ua) ? 'darwin' : 'unknown';
+  return {
+    ...UNSUPPORTED_MAC_STATUS,
+    supported: platform !== 'unknown',
+    platform,
+    errorCode: error instanceof HelperClientError ? error.code : 'helper_unavailable',
+  };
 }
 
 export async function fetchMacWallpaperStatus(signal?: AbortSignal): Promise<MacWallpaperStatus> {
   try {
-    const resp = await fetch('/api/macos-wallpaper/status', {
-      method: 'GET',
-      cache: 'no-store',
-      signal,
-    });
-    if (!resp.ok) return UNSUPPORTED_MAC_STATUS;
-    const data = (await resp.json()) as Partial<MacWallpaperStatus>;
-    if (!data || data.supported !== true) {
-      return {
-        supported: false,
-        platform: typeof data?.platform === 'string' ? data.platform : 'unknown',
-        displays: [],
-        live: null,
-      };
+    const health = await helperClient.health(signal);
+    if (!health || !health.ok) return UNSUPPORTED_MAC_STATUS;
+    if (!helperClient.paired) {
+      return { supported: true, platform: health.platform, paired: false, displays: [], live: null };
     }
-    return {
-      supported: true,
-      platform: data.platform || 'darwin',
-      displays: Array.isArray(data.displays) ? data.displays : [],
-      live: data.live ?? null,
-    };
-  } catch {
-    return UNSUPPORTED_MAC_STATUS;
+    return statusFromHelper(await helperClient.status(signal));
+  } catch (error) {
+    return errorStatus(error);
   }
 }
 
-export async function uploadMacStaticWallpaper(
-  blob: Blob,
-  opts: {
-    target: string;
-    presetTitle: string;
-    keepLive?: boolean;
-    signal?: AbortSignal;
+async function waitOperation(operation: HelperOperation, signal?: AbortSignal): Promise<HelperOperation> {
+  const result = operation.state === 'completed' || operation.state === 'failed' || operation.state === 'cancelled'
+    ? operation
+    : await helperClient.waitForOperation(operation.id, { signal });
+  if (result.state !== 'completed') {
+    throw new HelperClientError(result.error || { code: 'helper_error', message: '壁纸操作未完成', retryable: false });
   }
-): Promise<MacWallpaperStatus> {
-  const params = new URLSearchParams({
-    target: opts.target || 'all',
-    presetTitle: opts.presetTitle || '',
-  });
-  if (opts.keepLive) params.set('keepLive', '1');
-
-  const resp = await fetch(`/api/macos-wallpaper/static?${params.toString()}`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'image/png' },
-    body: blob,
-    signal: opts.signal,
-  });
-  const payload = await resp.json().catch(() => ({}));
-  if (!resp.ok) {
-    throw new Error(payload?.error || '设置 Mac 静态壁纸失败');
-  }
-  return (payload?.status as MacWallpaperStatus) ?? UNSUPPORTED_MAC_STATUS;
+  return result;
 }
 
-export async function uploadMacLiveWallpaper(
-  blob: Blob,
-  opts: {
-    target: string;
-    resolution: ExportResolution;
-    presetTitle: string;
-    studioUrl: string;
-    signal?: AbortSignal;
-  }
-): Promise<MacWallpaperStatus> {
-  const params = new URLSearchParams({
-    target: opts.target || 'all',
-    resolution: opts.resolution,
-    presetTitle: opts.presetTitle || '',
-    studioUrl: opts.studioUrl || window.location.origin,
-  });
-
-  const resp = await fetch(`/api/macos-wallpaper/live?${params.toString()}`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'video/mp4' },
-    body: blob,
-    signal: opts.signal,
-  });
-  const payload = await resp.json().catch(() => ({}));
-  if (!resp.ok) {
-    throw new Error(payload?.error || '设置 Mac 动态壁纸失败');
-  }
-  return (payload?.status as MacWallpaperStatus) ?? UNSUPPORTED_MAC_STATUS;
+export async function uploadMacStaticWallpaper(blob: Blob, opts: {
+  target: string; presetTitle: string; keepLive?: boolean; signal?: AbortSignal;
+}): Promise<MacWallpaperStatus> {
+  await waitOperation(await helperClient.applyStatic(blob, {
+    target: opts.target, presetTitle: opts.presetTitle, signal: opts.signal,
+  }), opts.signal);
+  return fetchMacWallpaperStatus(opts.signal);
 }
 
-export async function sendMacWallpaperControl(
-  action: 'pause' | 'resume' | 'stop'
-): Promise<MacWallpaperStatus> {
-  const resp = await fetch('/api/macos-wallpaper/control', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ action }),
+export async function uploadMacLiveWallpaper(blob: Blob, opts: {
+  target: string; resolution: ExportResolution; presetTitle: string; studioUrl: string; signal?: AbortSignal;
+}): Promise<MacWallpaperStatus> {
+  const operation = await helperClient.applyLive(blob, {
+    target: opts.target, resolution: opts.resolution, presetTitle: opts.presetTitle, signal: opts.signal,
   });
-  const payload = await resp.json().catch(() => ({}));
-  if (!resp.ok) {
-    throw new Error(payload?.error || '控制 Mac 动态壁纸失败');
-  }
-  return (payload?.status as MacWallpaperStatus) ?? UNSUPPORTED_MAC_STATUS;
+  await waitOperation(operation, opts.signal);
+  return fetchMacWallpaperStatus(opts.signal);
 }
+
+export async function sendMacWallpaperControl(action: 'pause' | 'resume' | 'stop'): Promise<MacWallpaperStatus> {
+  await waitOperation(await helperClient.control(action), undefined);
+  return fetchMacWallpaperStatus();
+}
+
+export const requestHelperPairing = (clientName?: string, signal?: AbortSignal) => helperClient.requestPairing(clientName, signal);
+export const completeHelperPairing = (pairingId: string, code: string, signal?: AbortSignal) => helperClient.completePairing(pairingId, code, signal);
+export const revokeHelperPairing = (signal?: AbortSignal) => helperClient.revokePairing({ signal });
+export { helperClient, wakeHelper };
