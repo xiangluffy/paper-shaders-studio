@@ -64,10 +64,38 @@ internal static class DesktopWallpaperService
 
     public static bool TrySetTargets(string path, IReadOnlyList<DisplayService.DisplayMonitor> targets)
     {
-        // Pass frozen physical targets to COM; never resolve "all" again after upload.
-        foreach (var target in targets)
-            if (!TrySet(path, target.Info.Id, targets)) return false;
-        return targets.Count > 0;
+        if (!OperatingSystem.IsWindows() || !File.Exists(path) || targets.Count == 0) return false;
+        object? instance = null;
+        var previous = new List<(string Id, string Path)>();
+        IDesktopWallpaper? desktop = null;
+        uint oldPosition = 4;
+        try
+        {
+            instance = Activator.CreateInstance(Type.GetTypeFromCLSID(DesktopWallpaperClass, true)!);
+            desktop = (IDesktopWallpaper)instance!;
+            desktop.GetMonitorDevicePathCount(out var count);
+            // Resolve and snapshot every frozen target before changing any desktop.
+            foreach (var target in targets)
+            {
+                var matches = MatchRect(desktop, target, count).ToArray();
+                if (matches.Length != 1) return false;
+                desktop.GetMonitorDevicePathAt(matches[0], out var id);
+                desktop.GetWallpaper(id, out var original); previous.Add((id, original));
+            }
+            desktop.GetPosition(out oldPosition); desktop.SetPosition(4); // DWPOS_FILL
+            foreach (var selected in previous) desktop.SetWallpaper(selected.Id, Path.GetFullPath(path));
+            return true;
+        }
+        catch
+        {
+            if (desktop is not null)
+            {
+                foreach (var item in previous) try { desktop.SetWallpaper(item.Id, item.Path); } catch { }
+                try { desktop.SetPosition(oldPosition); } catch { }
+            }
+            return false;
+        }
+        finally { if (instance is not null && Marshal.IsComObject(instance)) Marshal.FinalReleaseComObject(instance); }
     }
 
     private static IEnumerable<uint> SelectedIndices(IDesktopWallpaper desktop, string? target,
