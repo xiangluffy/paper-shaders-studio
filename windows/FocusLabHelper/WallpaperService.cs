@@ -36,7 +36,7 @@ internal sealed class WallpaperService : IDisposable
     public string? ErrorCode(string id) => _operationErrorCodes.TryGetValue(id, out var code) ? code : null;
     public CancellationToken TokenFor(string id) => _operationCancellation.TryGetValue(id, out var source) ? source.Token : CancellationToken.None;
 
-    private string AggregateState() => _activeOperation is not null ? (GetOperation(_activeOperation)?.State == "cancelled" ? "stopping" : "applying") :
+    private string AggregateState() => _activeOperation is not null ? (GetOperation(_activeOperation)?.State is { } phase && phase is "uploading" or "queued" ? "uploading" : GetOperation(_activeOperation)?.State == "cancelled" ? "stopping" : "applying") :
         _assignments.Values.Any(a => a.State == "running") ? "running" : _assignments.Values.Any(a => a.State == "paused") ? "paused" : "idle";
     private void Changed() { _stateRevision++; _updatedAt = DateTimeOffset.UtcNow; }
 

@@ -105,7 +105,7 @@ internal sealed class DynamicDesktopHost : IDisposable
                     ShowInTaskbar = false,
                     ShowActivated = false,
                     AllowsTransparency = false,
-                    Background = Brushes.Black,
+                    Background = System.Windows.Media.Brushes.Black,
                     Content = _media
                 };
                 _window.SourceInitialized += (_, _) =>

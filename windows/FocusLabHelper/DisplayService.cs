@@ -80,9 +80,19 @@ internal sealed class DisplayService
             var width = Math.Max(0, info.RcMonitor.Right - info.RcMonitor.Left);
             var height = Math.Max(0, info.RcMonitor.Bottom - info.RcMonitor.Top);
             if (width <= 0 || height <= 0) return true;
-            var id = info.SzDevice?.TrimEnd('\0') ?? $"display-{displays.Count + 1}";
+            var gdiName = info.SzDevice?.TrimEnd('\0') ?? "";
             var adapter = new DisplayDevice { Cb = Marshal.SizeOf<DisplayDevice>() };
-            if (EnumDisplayDevices(id, 0, ref adapter, 0) && IsVirtualAdapter(adapter)) return true;
+            for (uint index = 0; ; index++)
+            {
+                var candidate = new DisplayDevice { Cb = Marshal.SizeOf<DisplayDevice>() };
+                if (!EnumDisplayDevices(null, index, ref candidate, 0)) break;
+                if (candidate.DeviceName == gdiName) { adapter = candidate; break; }
+            }
+            if (IsVirtualAdapter(adapter)) return true;
+            var monitorDevice = new DisplayDevice { Cb = Marshal.SizeOf<DisplayDevice>() };
+            var hasMonitor = EnumDisplayDevices(gdiName, 0, ref monitorDevice, 1);
+            if (hasMonitor && IsVirtualAdapter(monitorDevice)) return true;
+            var id = hasMonitor && !string.IsNullOrWhiteSpace(monitorDevice.DeviceId) ? monitorDevice.DeviceId.TrimEnd('\0') : gdiName;
             var scale = 1.0;
             try
             {
@@ -90,7 +100,7 @@ internal sealed class DisplayService
                     scale = dpiX / 96.0;
             }
             catch { }
-            var display = new DisplayInfo(id, adapter.DeviceString?.TrimEnd('\0') is { Length: > 0 } name ? name : id,
+            var display = new DisplayInfo(id, monitorDevice.DeviceString?.TrimEnd('\0') is { Length: > 0 } name ? name : gdiName,
                 width, height, scale, (info.DwFlags & MonitorInfofPrimary) != 0);
             displays.Add(new DisplayMonitor(display, info.RcMonitor.Left, info.RcMonitor.Top,
                 info.RcMonitor.Right, info.RcMonitor.Bottom));
@@ -109,7 +119,7 @@ internal sealed class DisplayService
 
     public string TopologyRevision()
     {
-        var canonical = string.Join("|", Enumerate().Select(x => $"{x.Id}:{x.Width}x{x.Height}:{x.Scale:0.###}:{x.IsMain}"));
+        var canonical = string.Join("|", EnumerateMonitors().Select(x => $"{x.Info.Id}:{x.Left},{x.Top},{x.Right},{x.Bottom}:{x.Info.Scale:0.###}:{x.Info.IsMain}"));
         return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(canonical))).ToLowerInvariant()[..16];
     }
 
