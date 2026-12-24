@@ -30,32 +30,46 @@ jobs:
         run: dotnet build windows/FocusLabHelper/FocusLabHelper.csproj --configuration Release --no-restore
       - name: Protocol validation
         run: dotnet run --project windows/FocusLabHelper/FocusLabHelper.csproj --configuration Release --no-build -- --self-test
-      - name: Publish framework-dependent x64 helper
+      - name: Publish self-contained x64 helper
         shell: pwsh
         run: |
-          dotnet publish windows/FocusLabHelper/FocusLabHelper.csproj --configuration Release --runtime win-x64 --self-contained false --no-restore --output artifacts/win-x64
+          dotnet publish windows/FocusLabHelper/FocusLabHelper.csproj --configuration Release --runtime win-x64 --self-contained true --output artifacts/win-x64
+          $runtimePath = 'windows/FocusLabHelper/bin/Release/net10.0-windows/win-x64/FocusLabHelper.runtimeconfig.json'
+          $runtime = Get-Content $runtimePath -Raw | ConvertFrom-Json
+          if ($runtime.runtimeOptions.framework -or $runtime.runtimeOptions.frameworks) { throw 'Published package still requires an external shared framework.' }
+          Copy-Item $runtimePath artifacts/win-x64/RUNTIME.json
+          & artifacts/win-x64/FocusLabHelper.exe --self-test
+          if ($LASTEXITCODE -ne 0) { throw 'Published executable self-test failed.' }
+          & artifacts/win-x64/FocusLabHelper.exe --status-fixture | Set-Content artifacts/win-x64/status-fixture.json -Encoding utf8
           @'
           FocusLab Helper for Windows 11
 
-          Requires the .NET 10 Desktop Runtime. Extract this zip and run FocusLabHelper.exe.
+          Self-contained .NET 10 x64 build; no SDK or runtime installation is required.
+          Extract this zip and run FocusLabHelper.exe.
           The helper binds only to http://127.0.0.1:47321. Run FocusLabHelper.exe
           --register-wake once to register only the per-user focuslab-helper://wake URI
           (no Startup folder or Run key is created). Run FocusLabHelper.exe --unregister-wake
           to remove that URI registration, or --revoke to remove the DPAPI pairing token
-          and URI registration. Run FocusLabHelper.exe --exit to ask a running helper to
-          stop; Ctrl+C in its console also exits it. Pair from the FocusLab web app; tokens
+          and URI registration. Close the helper with Ctrl+C in its console (or terminate
+          its process from Task Manager); wallpaper stop/pause/resume controls are exposed
+          only through the authenticated protocol. Pair from the FocusLab web app; tokens
           are protected with Windows DPAPI and are never placed in URLs or logs.
 
-          This framework-dependent CI build is unsigned. Windows desktop, Explorer recovery,
+          This self-contained CI build is unsigned. Windows desktop, Explorer recovery,
           and RTX hardware decode verification remain Phase 3 Ace tests on XZ-PC.
           '@ | Set-Content artifacts/win-x64/INSTALL.txt -Encoding UTF8
           New-Item -ItemType Directory -Force staging | Out-Null
-          Compress-Archive -Path artifacts/win-x64/* -DestinationPath staging/FocusLabHelper-win-x64.zip -Force
-          $hash = (Get-FileHash staging/FocusLabHelper-win-x64.zip -Algorithm SHA256).Hash.ToLowerInvariant()
-          "$hash  FocusLabHelper-win-x64.zip" | Set-Content staging/FocusLabHelper-win-x64.zip.sha256 -Encoding ASCII
+          Compress-Archive -Path artifacts/win-x64/* -DestinationPath staging/FocusLab-Wallpaper-Helper-Windows-x64.zip -Force
+          $hash = (Get-FileHash staging/FocusLab-Wallpaper-Helper-Windows-x64.zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  FocusLab-Wallpaper-Helper-Windows-x64.zip" | Set-Content staging/FocusLab-Wallpaper-Helper-Windows-x64.zip.sha256 -Encoding ASCII
           Copy-Item artifacts/win-x64/INSTALL.txt staging/INSTALL.txt
           Get-ChildItem staging | Format-Table Name,Length
+      - name: Validate real Windows JSON with browser client
+        shell: pwsh
+        run: |
+          npm ci --ignore-scripts
+          node --import tsx scripts/verify-helper-status.mjs artifacts/win-x64/status-fixture.json
       - uses: actions/upload-artifact@v4
         with:
-          name: FocusLabHelper-win-x64
+          name: FocusLab-Wallpaper-Helper-Windows-x64
           path: staging

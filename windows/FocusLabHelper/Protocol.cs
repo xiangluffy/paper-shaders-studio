@@ -107,7 +107,7 @@ internal sealed record OperationData(
     string State,
     DateTimeOffset CreatedAt,
     DateTimeOffset UpdatedAt,
-    string? Error = null,
+    HelperError? Error = null,
     string? DisplayTopologyRevision = null);
 
 internal sealed record PairRequestBody(string? ClientName = null);
@@ -125,7 +125,7 @@ internal sealed record WallpaperBody(
     string? FallbackFrameBase64 = null,
     string? IdempotencyKey = null);
 
-internal sealed record ControlBody(string? Action = null, string? OperationId = null);
+internal sealed record ControlBody(string? Action = null, string? OperationId = null, string? Target = null);
 
 internal static class JsonDefaults
 {
@@ -133,7 +133,8 @@ internal static class JsonDefaults
     {
         PropertyNamingPolicy = System.Text.Json.JsonNamingPolicy.CamelCase,
         DictionaryKeyPolicy = System.Text.Json.JsonNamingPolicy.CamelCase,
-        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
+        // Contract requires activeOperation to be present as an explicit null when idle.
+        DefaultIgnoreCondition = JsonIgnoreCondition.Never,
         WriteIndented = false
     };
 }

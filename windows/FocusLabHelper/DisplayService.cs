@@ -6,6 +6,9 @@ namespace FocusLabHelper;
 
 internal sealed class DisplayService
 {
+    private readonly Func<IReadOnlyList<DisplayMonitor>>? _fixture;
+    public DisplayService() { }
+    internal DisplayService(Func<IReadOnlyList<DisplayMonitor>> fixture) { _fixture = fixture; }
     private const uint MonitorInfofPrimary = 1;
 
     [StructLayout(LayoutKind.Sequential)]
@@ -21,6 +24,19 @@ internal sealed class DisplayService
         [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string SzDevice;
     }
 
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct DisplayDevice
+    {
+        public int Cb;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string DeviceName;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)] public string DeviceString;
+        public uint StateFlags;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)] public string DeviceId;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)] public string DeviceKey;
+    }
+
+    internal sealed record DisplayMonitor(DisplayInfo Info, int Left, int Top, int Right, int Bottom);
+
     private delegate bool MonitorEnumProc(IntPtr monitor, IntPtr hdc, ref Rect clip, IntPtr data);
 
     [DllImport("user32.dll")]
@@ -29,9 +45,33 @@ internal sealed class DisplayService
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     private static extern bool GetMonitorInfo(IntPtr monitor, ref MonitorInfoEx info);
 
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern bool EnumDisplayDevices(string? deviceName, uint deviceNumber, ref DisplayDevice displayDevice, uint flags);
+
+    [DllImport("user32.dll")]
+    private static extern bool SetProcessDpiAwarenessContext(IntPtr dpiAwarenessContext);
+
+    [DllImport("shcore.dll")]
+    private static extern int GetDpiForMonitor(IntPtr monitor, int dpiType, out uint dpiX, out uint dpiY);
+
+    private static readonly IntPtr PerMonitorV2 = new(-4);
+    private const int EffectiveDpi = 0;
+
+    public static void ConfigureDpiAwareness()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        try { _ = SetProcessDpiAwarenessContext(PerMonitorV2); } catch { }
+    }
+
     public IReadOnlyList<DisplayInfo> Enumerate()
     {
-        var displays = new List<DisplayInfo>();
+        return EnumerateMonitors().Select(x => x.Info).ToArray();
+    }
+
+    public IReadOnlyList<DisplayMonitor> EnumerateMonitors()
+    {
+        if (_fixture is not null) return _fixture();
+        var displays = new List<DisplayMonitor>();
         if (!OperatingSystem.IsWindows()) return displays;
         EnumDisplayMonitors(IntPtr.Zero, IntPtr.Zero, (IntPtr monitor, IntPtr hdc, ref Rect clip, IntPtr data) =>
         {
@@ -39,15 +79,32 @@ internal sealed class DisplayService
             if (!GetMonitorInfo(monitor, ref info)) return true;
             var width = Math.Max(0, info.RcMonitor.Right - info.RcMonitor.Left);
             var height = Math.Max(0, info.RcMonitor.Bottom - info.RcMonitor.Top);
+            if (width <= 0 || height <= 0) return true;
             var id = info.SzDevice?.TrimEnd('\0') ?? $"display-{displays.Count + 1}";
-            displays.Add(new DisplayInfo(
-                id, id, width, height, 1.0, (info.DwFlags & MonitorInfofPrimary) != 0));
+            var adapter = new DisplayDevice { Cb = Marshal.SizeOf<DisplayDevice>() };
+            if (EnumDisplayDevices(id, 0, ref adapter, 0) && IsVirtualAdapter(adapter)) return true;
+            var scale = 1.0;
+            try
+            {
+                if (GetDpiForMonitor(monitor, EffectiveDpi, out var dpiX, out _) == 0 && dpiX > 0)
+                    scale = dpiX / 96.0;
+            }
+            catch { }
+            var display = new DisplayInfo(id, adapter.DeviceString?.TrimEnd('\0') is { Length: > 0 } name ? name : id,
+                width, height, scale, (info.DwFlags & MonitorInfofPrimary) != 0);
+            displays.Add(new DisplayMonitor(display, info.RcMonitor.Left, info.RcMonitor.Top,
+                info.RcMonitor.Right, info.RcMonitor.Bottom));
             return true;
         }, IntPtr.Zero);
 
-        if (displays.Count == 0)
-            displays.Add(new DisplayInfo("primary", "Primary display", 0, 0, 1.0, true));
-        return displays.OrderBy(x => x.Id, StringComparer.OrdinalIgnoreCase).ToArray();
+        return displays.OrderBy(x => x.Info.Id, StringComparer.OrdinalIgnoreCase).ToArray();
+    }
+
+    private static bool IsVirtualAdapter(DisplayDevice adapter)
+    {
+        var identity = $"{adapter.DeviceString} {adapter.DeviceId} {adapter.DeviceKey}";
+        return identity.Contains("MuMu", StringComparison.OrdinalIgnoreCase) ||
+            identity.Contains("GameViewer", StringComparison.OrdinalIgnoreCase);
     }
 
     public string TopologyRevision()

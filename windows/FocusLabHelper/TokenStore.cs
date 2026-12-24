@@ -1,6 +1,7 @@
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 
 namespace FocusLabHelper;
 
@@ -12,54 +13,64 @@ internal sealed class TokenStore
     private readonly string _directory;
     private readonly string _tokenPath;
 
-    public TokenStore()
+    public TokenStore() : this(null) { }
+    internal TokenStore(string? directory)
     {
         var localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-        _directory = Path.Combine(localAppData, "FocusLabHelper");
+        _directory = directory ?? Path.Combine(localAppData, "FocusLabHelper");
         _tokenPath = Path.Combine(_directory, "pair-token.dpapi");
         Directory.CreateDirectory(_directory);
     }
 
-    public bool IsPaired => File.Exists(_tokenPath);
+    public bool IsPaired => ReadTokens().Count > 0;
 
-    public string? ReadToken()
+    private Dictionary<string, string> ReadTokens()
     {
         lock (_gate)
         {
             try
             {
-                if (!File.Exists(_tokenPath)) return null;
+                if (!File.Exists(_tokenPath)) return new();
                 var encrypted = File.ReadAllBytes(_tokenPath);
                 var plain = Dpapi.Unprotect(encrypted);
-                return Encoding.UTF8.GetString(plain);
+                return JsonSerializer.Deserialize<Dictionary<string, string>>(plain) ?? new();
             }
             catch
             {
-                // A token encrypted under another Windows account is unusable and should be paired again.
-                return null;
+                Console.Error.WriteLine("FocusLab pairing storage could not be read; revoke local pairing and pair again.");
+                return new();
             }
         }
     }
 
-    public PairChallenge CreatePairing()
+    public bool Authenticate(string? supplied, string? origin)
+    {
+        if (string.IsNullOrEmpty(supplied)) return false;
+        var tokens = ReadTokens();
+        IEnumerable<string> candidates = string.IsNullOrEmpty(origin) ? tokens.Values :
+            tokens.TryGetValue(origin, out var value) ? new[] { value } : Array.Empty<string>();
+        return candidates.Any(token => CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(token), Encoding.UTF8.GetBytes(supplied)));
+    }
+
+    public PairChallenge CreatePairing(string origin)
     {
         lock (_gate)
         {
             var id = "pair_" + Guid.NewGuid().ToString("N");
             var code = RandomNumberGenerator.GetInt32(0, 1_000_000).ToString("D6");
             var expires = DateTimeOffset.UtcNow.Add(Protocol.PairCodeTtl);
-            _pending = new PendingPair(id, code, expires);
+            _pending = new PendingPair(id, code, expires, origin);
             return new PairChallenge(id, code, expires);
         }
     }
 
-    public bool CompletePairing(string pairingId, string code, out string token, out DateTimeOffset expiresAt)
+    public bool CompletePairing(string pairingId, string code, string origin, out string token, out DateTimeOffset expiresAt)
     {
         lock (_gate)
         {
             token = string.Empty;
             expiresAt = DateTimeOffset.UtcNow;
-            if (_pending is null || _pending.ExpiresAt <= DateTimeOffset.UtcNow ||
+            if (_pending is null || _pending.Origin != origin || _pending.ExpiresAt <= DateTimeOffset.UtcNow ||
                 !CryptographicOperations.FixedTimeEquals(
                     Encoding.UTF8.GetBytes(_pending.PairingId), Encoding.UTF8.GetBytes(pairingId)) ||
                 !CryptographicOperations.FixedTimeEquals(
@@ -71,7 +82,8 @@ internal sealed class TokenStore
 
             token = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32));
             expiresAt = DateTimeOffset.UtcNow.AddYears(10);
-            var encrypted = Dpapi.Protect(Encoding.UTF8.GetBytes(token));
+            var tokens = ReadTokens(); tokens[origin] = token;
+            var encrypted = Dpapi.Protect(JsonSerializer.SerializeToUtf8Bytes(tokens));
             Directory.CreateDirectory(_directory);
             File.WriteAllBytes(_tokenPath, encrypted);
             _pending = null;
@@ -89,7 +101,7 @@ internal sealed class TokenStore
     }
 
     internal sealed record PairChallenge(string PairingId, string Code, DateTimeOffset ExpiresAt);
-    private sealed record PendingPair(string PairingId, string Code, DateTimeOffset ExpiresAt);
+    private sealed record PendingPair(string PairingId, string Code, DateTimeOffset ExpiresAt, string Origin);
 
     private static class Dpapi
     {

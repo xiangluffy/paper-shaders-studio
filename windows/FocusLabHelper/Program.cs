@@ -14,6 +14,14 @@ internal static class Program
             Environment.ExitCode = ProtocolSelfTest.Run();
             return;
         }
+        if (args.Any(a => a.Equals("--status-fixture", StringComparison.OrdinalIgnoreCase)))
+        {
+            var status = new StatusData(Protocol.Version, Protocol.HelperVersion, "win32", false, "idle", 0,
+                "fixture", DateTimeOffset.UtcNow, Array.Empty<DisplayInfo>(), null);
+            var envelope = new HelperEnvelope<StatusData>(true, Protocol.NewRequestId(), status);
+            Console.WriteLine(JsonSerializer.Serialize(envelope, JsonDefaults.Options));
+            return;
+        }
         if (args.Any(a => a.Equals("--register-wake", StringComparison.OrdinalIgnoreCase)))
         {
             WakeRegistration.Register();
@@ -30,19 +38,17 @@ internal static class Program
             WakeRegistration.Unregister();
             return;
         }
-        if (args.Any(a => a.Equals("--exit", StringComparison.OrdinalIgnoreCase)))
-        {
-            await WakeRegistration.ExitExistingAsync(CancellationToken.None);
-            return;
-        }
         if (args.Any(a => a.Equals("--wake", StringComparison.OrdinalIgnoreCase)))
         {
+            var uri = args.FirstOrDefault(a => a.StartsWith("focuslab-helper:", StringComparison.OrdinalIgnoreCase));
+            if (uri is null || !WakeRegistration.IsPureWake(uri)) return;
             // A registered focuslab-helper:// URI first wakes an already running process. If there is
             // no process yet, continue into the server below so the URI still starts the helper.
             if (await WakeRegistration.WakeExistingAsync(CancellationToken.None)) return;
         }
 
         WakeRegistration.Register();
+        DisplayService.ConfigureDpiAwareness();
         var builder = WebApplication.CreateBuilder(args);
         builder.WebHost.UseKestrel(options =>
         {
@@ -54,6 +60,9 @@ internal static class Program
         builder.Services.AddSingleton<WallpaperService>();
         builder.Services.Configure<FormOptions>(options => options.MultipartBodyLengthLimit = Protocol.LiveMaxBytes);
         var app = builder.Build();
+        using var tray = new HelperTray(app.Services.GetRequiredService<WallpaperService>(),
+            app.Services.GetRequiredService<TokenStore>(), app.Lifetime.StopApplication);
+        app.Lifetime.ApplicationStopping.Register(() => app.Services.GetRequiredService<WallpaperService>().Dispose());
 
         app.Use(async (context, next) =>
         {
@@ -72,9 +81,12 @@ internal static class Program
             {
                 context.Response.Headers["Access-Control-Allow-Origin"] = origin;
                 context.Response.Headers["Access-Control-Allow-Headers"] =
-                    "Authorization, Content-Type, Idempotency-Key, X-FocusLab-Protocol, X-FocusLab-Topology-Revision, X-FocusLab-Operation-Id";
+                    "Origin, Accept, Authorization, Content-Type, Idempotency-Key, X-FocusLab-Protocol, X-FocusLab-Target, X-FocusLab-Resolution, X-FocusLab-Title, X-FocusLab-Topology-Revision, X-FocusLab-Operation-Id, Access-Control-Request-Private-Network";
                 context.Response.Headers["Access-Control-Allow-Methods"] = "GET, POST, OPTIONS";
-                context.Response.Headers["Vary"] = "Origin, Access-Control-Request-Private-Network";
+                context.Response.Headers["Access-Control-Max-Age"] = "600";
+                context.Response.Headers["Access-Control-Expose-Headers"] =
+                    "X-FocusLab-Protocol, X-FocusLab-Topology-Revision, X-FocusLab-Operation-Id";
+                context.Response.Headers["Vary"] = "Origin, Access-Control-Request-Headers, Access-Control-Request-Method, Access-Control-Request-Private-Network";
                 if (context.Request.Headers["Access-Control-Request-Private-Network"] == "true")
                     context.Response.Headers["Access-Control-Allow-Private-Network"] = "true";
             }
@@ -92,25 +104,6 @@ internal static class Program
             await WriteEnvelope(context, new HealthData(true, Protocol.Version, Protocol.HelperVersion, "win32", tokens.IsPaired));
         });
 
-        app.MapGet("/wake", async (HttpContext context, TokenStore tokens) =>
-        {
-            // Wake is intentionally side-effect free over HTTP; opening the URI brings the process
-            // to life and this response only confirms that it is listening.
-            if (!await EnsureProtocol(context)) return;
-            await WriteEnvelope(context, new HealthData(true, Protocol.Version, Protocol.HelperVersion, "win32", tokens.IsPaired));
-        });
-
-        app.MapGet("/exit", async (HttpContext context, TokenStore tokens) =>
-        {
-            if (!await EnsureProtocol(context)) return;
-            await WriteEnvelope(context, new { exiting = true });
-            _ = Task.Run(async () =>
-            {
-                await Task.Delay(50);
-                app.Lifetime.StopApplication();
-            });
-        });
-
         app.MapPost("/pair/request", async (HttpContext context, TokenStore tokens) =>
         {
             if (!await EnsureProtocol(context)) return;
@@ -120,9 +113,9 @@ internal static class Program
                 await WriteError(context, "helper_error", "Request body is not valid JSON", 400, false);
                 return;
             }
-            var challenge = tokens.CreatePairing();
-            Console.WriteLine($"FocusLab pairing request {challenge.PairingId}: confirm locally and enter code {challenge.Code} before it expires.");
-            // The six-digit code is shown only by a local confirmation surface; never return it over HTTP.
+            var origin = context.Request.Headers["Origin"].FirstOrDefault() ?? "native-local";
+            var challenge = tokens.CreatePairing(origin);
+            tray.ShowPairing(origin, challenge.Code);
             await WriteEnvelope(context, new PairRequestData(challenge.PairingId, challenge.ExpiresAt));
         });
 
@@ -141,7 +134,7 @@ internal static class Program
                 await WriteError(context, "helper_error", "pairingId and code are required", 400, false);
                 return;
             }
-            if (!tokens.CompletePairing(body.PairingId, body.Code, out var token, out var expiresAt))
+            if (!tokens.CompletePairing(body.PairingId, body.Code, context.Request.Headers["Origin"].FirstOrDefault() ?? "native-local", out var token, out var expiresAt))
             {
                 await WriteError(context, "unauthorized", "Pairing code is invalid or expired", 401, false);
                 return;
@@ -180,11 +173,13 @@ internal static class Program
                 await WriteError(context, "helper_error", "Request body is not valid JSON", 400, false);
                 return;
             }
-            var operation = wallpaper.Control(body?.Action, body?.OperationId ??
-                context.Request.Headers["X-FocusLab-Operation-Id"].FirstOrDefault());
+            var operationId = body?.OperationId ?? context.Request.Headers["X-FocusLab-Operation-Id"].FirstOrDefault();
+            var target = body?.Target ?? context.Request.Query["target"].FirstOrDefault();
+            var operation = wallpaper.Control(body?.Action, operationId, target,
+                context.Request.Headers["Idempotency-Key"].FirstOrDefault());
             if (operation.State == "failed")
             {
-                await WriteError(context, "invalid_state", operation.Error ?? "Control action failed", 409, false,
+                await WriteError(context, operation.Error?.Code ?? "invalid_state", operation.Error?.Message ?? "Control action failed", 409, operation.Error?.Retryable == true,
                     operation.Id, operation.Id);
                 return;
             }
@@ -206,6 +201,7 @@ internal static class Program
         app.MapPost("/operations/{id}/cancel", async (HttpContext context, string id, TokenStore tokens, WallpaperService wallpaper) =>
         {
             if (!await Authorize(context, tokens)) return;
+            if (wallpaper.GetOperation(id) is null) { await WriteError(context, "invalid_state", "Operation not found", 404, false); return; }
             var operation = wallpaper.Cancel(id);
             await WriteEnvelope(context, operation, operation.Id);
         });
@@ -245,23 +241,40 @@ internal static class Program
         {
             if (previous.State == "failed")
             {
-                await WriteError(context, wallpaper.ErrorCode(previous.Id) ?? "helper_error",
-                    previous.Error ?? "Wallpaper operation failed", 400, false, previous.Id, previous.Id);
+                var previousCode = wallpaper.ErrorCode(previous.Id) ?? "helper_error";
+                await WriteError(context, previousCode, previous.Error?.Message ?? "Wallpaper operation failed",
+                    previousCode == "display_topology_changed" ? 409 : 400,
+                    previousCode == "display_topology_changed", previous.Id, previous.Id);
                 return;
             }
             await WriteEnvelope(context, previous, previous.Id);
             return;
         }
         if (!await EnsureTopology(context, wallpaper)) return;
+        if (kind == "fallback")
+        {
+            try
+            {
+                wallpaper.ValidateFallbackParent(context.Request.Headers["X-FocusLab-Operation-Id"].FirstOrDefault(), body.DisplayId ?? body.Target);
+            }
+            catch (WallpaperService.OperationException ex)
+            {
+                await WriteError(context, ex.Code, ex.Message, 409, false);
+                return;
+            }
+        }
         OperationData operation;
-        try { operation = wallpaper.CreateOperation(kind == "fallback" ? "fallback-frame" : kind); }
+        try { operation = wallpaper.CreateOperation(kind == "fallback" ? "fallback-frame" : kind, body.DisplayId ?? body.Target); }
         catch (WallpaperService.OperationException ex)
         {
             await WriteError(context, ex.Code, ex.Message, ex.Code == "busy" ? 409 : 400, ex.Code == "busy");
             return;
         }
         wallpaper.RememberIdempotency(idempotency, operation.Id);
-        var cancellation = context.RequestAborted;
+        using var linkedCancellation = CancellationTokenSource.CreateLinkedTokenSource(
+            context.RequestAborted, wallpaper.TokenFor(operation.Id));
+        linkedCancellation.CancelAfter(TimeSpan.FromMinutes(2));
+        var cancellation = linkedCancellation.Token;
         operation = kind switch
         {
             "static" => await wallpaper.ApplyStaticAsync(operation, body, context.Request, cancellation),
@@ -271,7 +284,9 @@ internal static class Program
         if (operation.State == "failed")
         {
             var code = wallpaper.ErrorCode(operation.Id) ?? "helper_error";
-            await WriteError(context, code, operation.Error ?? "Wallpaper operation failed", 400, false, operation.Id, operation.Id);
+            var status = code switch { "display_topology_changed" => 409, "payload_too_large" => 413, _ => 400 };
+            await WriteError(context, code, operation.Error?.Message ?? "Wallpaper operation failed", status,
+                code == "display_topology_changed", operation.Id, operation.Id);
             return;
         }
         await WriteEnvelope(context, operation, operation.Id);
@@ -280,11 +295,8 @@ internal static class Program
     private static async Task<bool> Authorize(HttpContext context, TokenStore tokens)
     {
         if (!await EnsureProtocol(context)) return false;
-        var expected = tokens.ReadToken();
         var supplied = Protocol.BearerToken(context.Request);
-        if (expected is null || supplied is null ||
-            !CryptographicOperations.FixedTimeEquals(System.Text.Encoding.UTF8.GetBytes(expected),
-                System.Text.Encoding.UTF8.GetBytes(supplied)))
+        if (!tokens.Authenticate(supplied, context.Request.Headers["Origin"].FirstOrDefault()))
         {
             await WriteError(context, "unauthorized", "Pairing token is missing or invalid", 401, false);
             return false;
