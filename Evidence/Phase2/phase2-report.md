@@ -2,7 +2,7 @@
 
 Branch: `feat/desktop-helper-v1`
 Base: `755a27f8e2cbbb7793e92d22c2f9b417cdf3ab3c`
-Final commit and Actions run URL are filled after the feature branch push.
+Final commit: `0301b628d792d994b754b7ddf451582256e2005b`
 
 ## Shared protocol and browser client
 
@@ -21,7 +21,8 @@ Final commit and Actions run URL are filled after the feature branch push.
 
 - Source: `windows/FocusLabHelper/`, target `net10.0-windows`, framework-dependent x64 package for the installed .NET 10 Desktop Runtime. The helper has strict loopback host/origin validation, DPAPI pairing, media MIME/magic/size checks, display topology revision and idempotency handling, wake URI registration, manual control, and a rebuildable WorkerW/Progman host seam.
 - Windows desktop, Explorer recovery, 4K hardware decode and DPI behavior remain Ace Phase 3 real-machine tests on XZ-PC; CI cannot provide GPU/Explorer evidence.
-- Actions run URL, artifact URL, package size and SHA-256 are appended after the first green run on this branch.
+- Green Actions run: https://github.com/xiangluffy/paper-shaders-studio/actions/runs/51655535790
+- Artifact: [FocusLabHelper-win-x64](https://api.github.com/repos/xiangluffy/paper-shaders-studio/actions/artifacts/17797100442/zip), 137,529-byte zip; SHA-256 `29348874875675c12a17f70b02d5be1f8d50a9c23cc35327adecddcefdde1457`.
 
 ## Security and scope checks
 
