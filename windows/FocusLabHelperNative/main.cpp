@@ -13,7 +13,7 @@
 #pragma comment(lib, "ole32.lib")
 
 namespace {
-constexpr wchar_t kInstanceMutex[] = L"Local\\FocusLabHelperNative.v1";
+constexpr wchar_t kInstanceMutex[] = L"Local\\FocusLabWallpaperHelperV1";
 constexpr wchar_t kTrayClass[] = L"FocusLabHelperNative.TrayWindow";
 constexpr UINT kTrayMessage = WM_APP + 1;
 enum : UINT { kMenuPause = 1001, kMenuResume, kMenuStop, kMenuRevoke, kMenuOpen, kMenuQuit };
@@ -45,7 +45,10 @@ void RegisterUriScheme() {
   HKEY command = nullptr;
   if (RegCreateKeyExW(scheme, L"shell\\open\\command", 0, nullptr, REG_OPTION_NON_VOLATILE,
                       KEY_WRITE, nullptr, &command, nullptr) == ERROR_SUCCESS) {
-    std::wstring value = L"\"" + std::wstring(executable, length) + L"\" \"%1\"";
+    // URI activation is deliberately a pure wake-up.  The shell passes no
+    // user-controlled command arguments to the helper; the process only
+    // enters its normal single-instance tray/HTTP lifecycle.
+    std::wstring value = L"\"" + std::wstring(executable, length) + L"\" --wake";
     RegSetValueExW(command, nullptr, 0, REG_SZ, reinterpret_cast<const BYTE*>(value.c_str()),
                    static_cast<DWORD>((value.size() + 1) * sizeof(wchar_t)));
     RegCloseKey(command);
@@ -110,6 +113,16 @@ struct TrayState {
   void RemoveIcon() { if (window) Shell_NotifyIconW(NIM_DELETE, &icon); }
   void ShowMenu() {
     HMENU menu = CreatePopupMenu(); if (!menu) return;
+    std::wstring status = L"Status: Idle";
+    if (wallpaper && tokens) {
+      const auto json = wallpaper->StatusJson(*tokens);
+      if (json.find("\"state\":\"running\"") != std::string::npos) status = L"状态：运行中";
+      else if (json.find("\"state\":\"paused\"") != std::string::npos) status = L"状态：已暂停";
+      else if (json.find("\"state\":\"error\"") != std::string::npos) status = L"状态：错误";
+      else status = L"状态：空闲";
+    }
+    AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, status.c_str());
+    AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(menu, MF_STRING, kMenuPause, L"Pause live wallpaper");
     AppendMenuW(menu, MF_STRING, kMenuResume, L"Resume live wallpaper");
     AppendMenuW(menu, MF_STRING, kMenuStop, L"Stop live wallpaper");
@@ -138,7 +151,7 @@ struct TrayState {
 
 int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
   int argc = 0; wchar_t** argv = CommandLineToArgvW(GetCommandLineW(), &argc); if (!argv) return 2;
-  bool selfTest = false, statusFixture = false, revoke = false, registerWake = false, unregisterWake = false; uint16_t port = focuslab::native::kPort;
+  bool selfTest = false, statusFixture = false, revoke = false, registerWake = false, unregisterWake = false, wake = false; uint16_t port = focuslab::native::kPort;
   std::wstring dataDirectory, launchUri;
   for (int index = 1; index < argc; ++index) {
     const std::wstring argument = argv[index];
@@ -148,6 +161,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
     else if (argument == L"--revoke-pairing") revoke = true;
     else if (argument == L"--register-wake") registerWake = true;
     else if (argument == L"--unregister-wake") unregisterWake = true;
+    else if (argument == L"--wake") wake = true;
     else if (argument == L"--help" || argument == L"-h") { PrintUsage(); LocalFree(argv); return 0; }
     else if (argument == L"--port" && index + 1 < argc) {
       try { port = static_cast<uint16_t>(std::stoul(argv[++index])); } catch (...) { std::cerr << "Invalid port\n"; LocalFree(argv); return 2; }
@@ -156,8 +170,14 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
     else { std::cerr << "Unknown argument\n"; PrintUsage(); LocalFree(argv); return 2; }
   }
   LocalFree(argv); if (selfTest) return focuslab::native::RunSelfTest();
+  (void)wake; // A wake activation intentionally follows the normal lifecycle.
   if (registerWake) { RegisterUriScheme(); return 0; }
   if (unregisterWake) { UnregisterUriScheme(); return 0; }
+  if (revoke) {
+    focuslab::native::TokenStore tokens(dataDirectory);
+    tokens.Revoke();
+    return 0;
+  }
   if (!launchUri.empty() && !IsWakeUri(launchUri)) return 0;
   RegisterUriScheme();
   SetLastError(ERROR_SUCCESS);
@@ -165,7 +185,6 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
   if (GetLastError() == ERROR_ALREADY_EXISTS) { CloseHandle(mutex); return 0; }
   CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
   focuslab::native::TokenStore tokens(dataDirectory);
-  if (revoke) { tokens.Revoke(); CoUninitialize(); CloseHandle(mutex); return 0; }
   if (statusFixture) {
     std::cout << "{\"ok\":true,\"requestId\":\"fixture\",\"data\":{\"protocol\":\"1.0\",\"version\":\"1.0.0\",\"platform\":\"win32\",\"paired\":"
               << (tokens.IsPaired() ? "true" : "false") << ",\"state\":\"idle\",\"stateRevision\":0,\"displayTopologyRevision\":\"fixture\",\"updatedAt\":\""

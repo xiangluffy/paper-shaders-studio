@@ -135,7 +135,7 @@ Operation WallpaperService::Cancel(const std::string& id) {
 }
 
 Operation WallpaperService::Control(const std::string& action, const std::string& target, const std::string& idempotencyKey) {
-  std::lock_guard lock(mutex_);
+  std::unique_lock lock(mutex_);
   if (!idempotencyKey.empty()) {
     const auto previous = idempotency_.find(idempotencyKey);
     if (previous != idempotency_.end()) return operations_[previous->second];
@@ -154,22 +154,45 @@ Operation WallpaperService::Control(const std::string& action, const std::string
   }
   for (const auto& display : selected) {
     auto it = assignments_.find(display.id);
-    if (it == assignments_.end() || it->second.mode != "live" || !it->second.host) {
+    if (it == assignments_.end() || it->second.mode != "live" ||
+        (action != "stop" && (!it->second.host || !it->second.host->Attached()))) {
       if (action != "stop") { operation.state = "failed"; operation.errorCode = "invalid_state"; operation.errorMessage = "The selected display has no live wallpaper"; break; }
       continue;
     }
+    if (!it->second.host) {
+      it->second.state = "idle";
+      it->second.mode = "static";
+      it->second.operationId.clear();
+      it->second.lastError.clear();
+      continue;
+    }
+    const auto host = it->second.host;
     if (action == "pause") {
-      if (!it->second.host->Pause()) { operation.state = "failed"; operation.errorCode = "helper_error"; operation.errorMessage = "The live wallpaper could not be paused"; break; }
+      lock.unlock();
+      const bool paused = host->Pause();
+      lock.lock();
+      it = assignments_.find(display.id);
+      if (!paused || it == assignments_.end()) { operation.state = "failed"; operation.errorCode = "helper_error"; operation.errorMessage = "The live wallpaper could not be paused"; break; }
       it->second.state = "paused";
     } else if (action == "resume") {
-      if (!it->second.host->Resume()) { operation.state = "failed"; operation.errorCode = "helper_error"; operation.errorMessage = "The live wallpaper could not be resumed"; break; }
+      lock.unlock();
+      const bool resumed = host->Resume();
+      lock.lock();
+      it = assignments_.find(display.id);
+      if (!resumed || it == assignments_.end()) { operation.state = "failed"; operation.errorCode = "helper_error"; operation.errorMessage = "The live wallpaper could not be resumed"; break; }
       it->second.state = "running"; it->second.lastError.clear();
     } else {
+      const auto restore = !it->second.fallbackPath.empty() ? it->second.fallbackPath :
+                           !it->second.previousStaticPath.empty() ? it->second.previousStaticPath : std::wstring{};
+      lock.unlock();
+      host->Stop();
+      const bool restored = restore.empty() || SetDesktopPath(restore);
+      lock.lock();
+      it = assignments_.find(display.id);
+      if (it == assignments_.end()) continue;
       auto& assignment = it->second;
-      assignment.host->Stop(); assignment.host.reset();
-      const auto restore = !assignment.fallbackPath.empty() ? assignment.fallbackPath :
-                           !assignment.previousStaticPath.empty() ? assignment.previousStaticPath : std::wstring{};
-      if (!restore.empty() && !SetDesktopPath(restore)) {
+      assignment.host.reset();
+      if (!restored) {
         assignment.state = "error"; assignment.lastError = "The fallback wallpaper could not be restored.";
         operation.state = "failed"; operation.errorCode = "helper_error"; operation.errorMessage = assignment.lastError; break;
       }
@@ -187,7 +210,7 @@ Operation WallpaperService::Control(const std::string& action, const std::string
 Operation WallpaperService::Apply(const std::string& kind, const std::string& body, const std::string& contentType,
                                   const std::string& target, const std::string& resolution, const std::string& title,
                                   const std::string& idempotencyKey, const std::string& parentOperationId) {
-  std::lock_guard lock(mutex_);
+  std::unique_lock lock(mutex_);
   if (!idempotencyKey.empty()) {
     const auto previous = idempotency_.find(idempotencyKey);
     if (previous != idempotency_.end()) return operations_[previous->second];
@@ -209,8 +232,8 @@ Operation WallpaperService::Apply(const std::string& kind, const std::string& bo
     }
     for (const auto& display : selected) {
       const auto assignment = assignments_.find(display.id);
-      if (assignment == assignments_.end() || assignment->second.mode != "live" ||
-          assignment->second.operationId != parentOperationId) {
+      if (assignment == assignments_.end() || assignment->second.mode != "live" || !assignment->second.host ||
+          !assignment->second.host->Attached() || assignment->second.operationId != parentOperationId) {
         return Operation{NewId("op_"), operationKind, "failed", IsoNow(), IsoNow(), "invalid_state",
                          "The live wallpaper was replaced on a selected display"};
       }
@@ -229,28 +252,55 @@ Operation WallpaperService::Apply(const std::string& kind, const std::string& bo
       for (const auto& display : selected) {
         if (kind == "live") {
           auto host = std::make_shared<MediaHost>();
+          // DesktopHost and MediaPlayer are apartment-affine. Do not hold the
+          // service mutex while waiting for their STA thread to create a host
+          // and decode the first frame; teardown/rebuild callbacks must remain
+          // free to complete independently.
+          lock.unlock();
           success = host->Attach(path, display, resolution.empty() ? "4k" : resolution) && host->Reveal();
+          lock.lock();
           if (success) {
             auto& assignment = assignments_[display.id];
             const auto previousStatic = assignment.mode == "static" && !assignment.path.empty() ? assignment.path :
                                         !assignment.previousStaticPath.empty() ? assignment.previousStaticPath : CurrentDesktopPath();
-            if (assignment.host) assignment.host->Stop();
+            const auto previousHost = assignment.host;
             assignment.host = std::move(host); assignment.state = "running"; assignment.mode = "live";
             assignment.operationId = operation.id; assignment.lastError.clear(); assignment.fallbackPath.clear();
             assignment.previousStaticPath = previousStatic;
             assignment.path = path; assignment.resolution = resolution.empty() ? "4k" : resolution; assignment.title = title;
+            if (previousHost) {
+              lock.unlock();
+              previousHost->Stop();
+              lock.lock();
+            }
           }
         } else if (kind == "fallback") {
-          auto& assignment = assignments_[display.id];
-          assignment.fallbackPath = path;
+          // Keep the live host running while the static fallback frame is
+          // placed underneath it. The assignment remains running/paused and
+          // mode=live until the parent operation is explicitly stopped.
+          lock.unlock();
+          const bool fallbackSet = SetDesktopPath(path);
+          lock.lock();
+          success = fallbackSet;
+          if (success) assignments_[display.id].fallbackPath = path;
         } else {
           auto& assignment = assignments_[display.id];
-          if (assignment.host) { assignment.host->Stop(); assignment.host.reset(); }
+          const auto previousHost = assignment.host;
+          lock.unlock();
+          if (previousHost) previousHost->Stop();
           success = SetDesktopPath(path);
-          if (success) {
-            assignment.state = "idle"; assignment.mode = "static"; assignment.operationId = operation.id;
-            assignment.lastError.clear(); assignment.fallbackPath.clear(); assignment.previousStaticPath.clear();
-            assignment.path = path; assignment.resolution = resolution; assignment.title = title;
+          lock.lock();
+          auto current = assignments_.find(display.id);
+          if (current == assignments_.end()) {
+            success = false;
+          } else {
+            auto& currentAssignment = current->second;
+            currentAssignment.host.reset();
+            if (success) {
+              currentAssignment.state = "idle"; currentAssignment.mode = "static"; currentAssignment.operationId = operation.id;
+              currentAssignment.lastError.clear(); currentAssignment.fallbackPath.clear(); currentAssignment.previousStaticPath.clear();
+              currentAssignment.path = path; currentAssignment.resolution = resolution; currentAssignment.title = title;
+            }
           }
         }
         if (!success) break;
@@ -269,9 +319,13 @@ Operation WallpaperService::Apply(const std::string& kind, const std::string& bo
 }
 
 void WallpaperService::RevokeAndStop() {
-  std::lock_guard lock(mutex_);
-  for (auto& [id, assignment] : assignments_) if (assignment.host) assignment.host->Stop();
-  assignments_.clear();
+  std::vector<std::shared_ptr<MediaHost>> hosts;
+  {
+    std::lock_guard lock(mutex_);
+    for (auto& [id, assignment] : assignments_) if (assignment.host) hosts.push_back(std::move(assignment.host));
+    assignments_.clear();
+  }
+  for (const auto& host : hosts) if (host) host->Stop();
 }
 
 Operation WallpaperService::NewOperation(const std::string& kind, const std::string& target, const std::string& topology) {

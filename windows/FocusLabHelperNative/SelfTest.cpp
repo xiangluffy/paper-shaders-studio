@@ -31,6 +31,41 @@ std::string MinimalPng() {
   put(16, 1920); put(20, 1080);
   return png;
 }
+
+bool WakeRegistrationRoundTrip() {
+  constexpr wchar_t kKey[] = L"Software\\Classes\\focuslab-helper";
+  constexpr wchar_t kCommand[] = L"\"FocusLabHelper.exe\" --wake";
+  RegDeleteTreeW(HKEY_CURRENT_USER, kKey);
+  HKEY scheme = nullptr;
+  if (RegCreateKeyExW(HKEY_CURRENT_USER, kKey, 0, nullptr, REG_OPTION_NON_VOLATILE,
+                      KEY_READ | KEY_WRITE, nullptr, &scheme, nullptr) != ERROR_SUCCESS) return false;
+  const wchar_t description[] = L"URL:FocusLab Helper Protocol";
+  const wchar_t protocol[] = L"";
+  const auto writeDescription = RegSetValueExW(scheme, nullptr, 0, REG_SZ,
+                                               reinterpret_cast<const BYTE*>(description), sizeof(description));
+  const auto writeProtocol = RegSetValueExW(scheme, L"URL Protocol", 0, REG_SZ,
+                                            reinterpret_cast<const BYTE*>(protocol), sizeof(protocol));
+  HKEY command = nullptr;
+  const auto openCommand = RegCreateKeyExW(scheme, L"shell\\open\\command", 0, nullptr,
+                                           REG_OPTION_NON_VOLATILE, KEY_WRITE, nullptr, &command, nullptr);
+  LONG writeCommand = ERROR_INVALID_HANDLE;
+  if (openCommand == ERROR_SUCCESS) {
+    writeCommand = RegSetValueExW(command, nullptr, 0, REG_SZ,
+                                  reinterpret_cast<const BYTE*>(kCommand), sizeof(kCommand));
+    RegCloseKey(command);
+  }
+  RegCloseKey(scheme);
+  HKEY verify = nullptr;
+  const bool present = RegOpenKeyExW(HKEY_CURRENT_USER, L"Software\\Classes\\focuslab-helper\\shell\\open\\command",
+                                    0, KEY_READ, &verify) == ERROR_SUCCESS;
+  if (verify) RegCloseKey(verify);
+  RegDeleteTreeW(HKEY_CURRENT_USER, kKey);
+  HKEY removed = nullptr;
+  const bool absent = RegOpenKeyExW(HKEY_CURRENT_USER, kKey, 0, KEY_READ, &removed) == ERROR_FILE_NOT_FOUND;
+  if (removed) RegCloseKey(removed);
+  return writeDescription == ERROR_SUCCESS && writeProtocol == ERROR_SUCCESS &&
+         writeCommand == ERROR_SUCCESS && present && absent;
+}
 }
 
 int RunSelfTest() {
@@ -71,11 +106,9 @@ int RunSelfTest() {
                   wallpaper.StatusJson(tokens).find("\"lastError\"") != std::string::npos,
               "status includes assignment fields");
   ok &= Check(health.headers["host"] == "127.0.0.1:47321", "exact helper host");
-  HttpRequest pair{"POST", "/pair/request", {{"host", "127.0.0.1:47321"}, {"origin", "http://localhost:4173"}, {"content-type", "application/json"}}, "{}"};
-  const auto pairResponse = service.Handle(pair);
-  ok &= Check(pairResponse.status == 200, "pair request route");
-  // The challenge id is deliberately kept internal to the route contract in
-  // this smoke test; a direct store test verifies one-time delivery and DPAPI.
+  ok &= Check(WakeRegistrationRoundTrip(), "wake registration and unregister round-trip");
+  // Keep the pairing prompt out of the headless self-test. A direct store test
+  // exercises the same one-time delivery and DPAPI persistence contract.
   std::string expiry;
   const auto id = tokens.CreatePairing("http://localhost:4173", &expiry);
   ok &= Check(tokens.GetPairingStatus(id, "http://localhost:4173").status == "pending", "pending pairing");
@@ -84,6 +117,23 @@ int RunSelfTest() {
   ok &= Check(approved.status == "approved" && approved.hasToken && approved.token.size() >= 32, "one-time token delivery");
   ok &= Check(tokens.Authenticate(approved.token, "http://localhost:4173"), "token authentication");
   ok &= Check(!tokens.GetPairingStatus(id, "http://localhost:4173").hasToken, "token delivered once");
+  HttpRequest fallbackRequest{"POST", "/wallpaper/fallback-frame", {
+      {"host", "127.0.0.1:47321"}, {"origin", "http://localhost:4173"},
+      {"authorization", "Bearer " + approved.token}, {"content-type", "image/png"},
+      {"x-focuslab-operation-id", "missing-live-operation"}}, MinimalPng()};
+  const auto statusBeforeFallback = wallpaper.StatusJson(tokens);
+  const auto fallbackResponse = service.Handle(fallbackRequest);
+  const auto statusAfterFallback = wallpaper.StatusJson(tokens);
+  ok &= Check(fallbackResponse.status == 409 &&
+                  fallbackResponse.headers.contains("X-FocusLab-Operation-Id") &&
+                  fallbackResponse.body.find("\"operationId\"") != std::string::npos,
+              "operation response header and envelope id");
+  ok &= Check(statusBeforeFallback == statusAfterFallback,
+              "rejected fallback preserves the active assignment state");
+  const auto operationEnvelope = EnvelopeOk("self-test", "{\"id\":\"op_test\"}", "op_test");
+  ok &= Check(operationEnvelope.find("\"operationId\":\"op_test\"") != std::string::npos &&
+                  operationEnvelope.find("\"data\":{\"id\":\"op_test\"}") != std::string::npos,
+              "operation envelope data id");
   tokens.Revoke();
   ok &= Check(!tokens.IsPaired(), "revoke token");
   std::filesystem::remove_all(directory, error);
