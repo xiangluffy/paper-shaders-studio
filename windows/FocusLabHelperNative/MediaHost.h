@@ -40,7 +40,7 @@ class MediaHost final {
   std::unique_ptr<DesktopHost> desktop_;
   std::unique_ptr<MediaPlayer> player_;
   std::wstring path_;
-  bool paused_ = false;
+  std::atomic_bool paused_{false};
   std::atomic_bool ticking_{false};
   std::thread ticker_;
 };
