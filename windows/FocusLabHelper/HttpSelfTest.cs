@@ -45,7 +45,8 @@ internal static class HttpSelfTest
         Check(pairJson.TryGetProperty("token", out var tokenJson), "pair token present once");
         var token = tokenJson.GetString()!;
         var repeatedPair = await Send($"/pair/status/{challenge.PairingId}");
-        Check(!JsonDocument.Parse(await repeatedPair.Content.ReadAsStringAsync()).RootElement.GetProperty("data").TryGetProperty("token", out _), "pair token one-time");
+        var repeatedData = JsonDocument.Parse(await repeatedPair.Content.ReadAsStringAsync()).RootElement.GetProperty("data");
+        Check(!repeatedData.TryGetProperty("token", out var repeatedToken) || repeatedToken.ValueKind is JsonValueKind.Null, "pair token one-time");
         using var status = await Send("/status", bearer: token);
         var data = JsonDocument.Parse(await status.Content.ReadAsStringAsync()).RootElement.GetProperty("data");
         Check(status.IsSuccessStatusCode && data.GetProperty("activeOperation").ValueKind == JsonValueKind.Null, "actual status JSON");

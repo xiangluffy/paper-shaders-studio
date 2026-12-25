@@ -196,12 +196,12 @@ export class HelperClient {
     if (data.status === 'approved') {
       // The helper deliberately omits the token on every read after the one-time
       // delivery. Keep the already persisted token and accept that terminal state.
-      if (data.token === undefined && this.token) return data;
+      if (data.token == null && this.token) return data;
       if (typeof data.token !== 'string' || data.token.length < 32 || /\s/.test(data.token)) {
         throw clientError('protocol_version_unsupported', 'The desktop helper returned an invalid pairing token.');
       }
       this.saveToken(data.token);
-    } else if (data.token !== undefined) {
+    } else if (data.token != null) {
       throw clientError('protocol_version_unsupported', 'The desktop helper returned an unexpected pairing token.');
     }
     return data;
