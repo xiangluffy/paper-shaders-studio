@@ -214,17 +214,15 @@ std::string ToJson(const Diagnostics& diag) {
 
 bool WriteReport(const std::wstring& path, const Diagnostics& diag) {
   if (path.empty()) return true;
-  const std::wstring temp = path + L".tmp-" + std::to_wstring(GetCurrentProcessId());
   const std::string json = ToJson(diag);
-  HANDLE handle = CreateFileW(temp.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS,
+  HANDLE handle = CreateFileW(path.c_str(), GENERIC_WRITE, FILE_SHARE_READ, nullptr, CREATE_ALWAYS,
                               FILE_ATTRIBUTE_NORMAL, nullptr);
   if (handle == INVALID_HANDLE_VALUE) return false;
   DWORD written = 0;
   const BOOL wrote = WriteFile(handle, json.data(), static_cast<DWORD>(json.size()), &written, nullptr);
   FlushFileBuffers(handle);
   CloseHandle(handle);
-  if (!wrote || written != json.size()) { DeleteFileW(temp.c_str()); return false; }
-  return MoveFileExW(temp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != FALSE;
+  return wrote && written == json.size();
 }
 
 volatile bool g_rebindRequested = false;

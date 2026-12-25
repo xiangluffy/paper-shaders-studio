@@ -39,8 +39,10 @@ jobs:
           if (Select-String -Path windows/native-spike/build/dependents.txt -Pattern 'VCRUNTIME|MSVCP' -Quiet) { throw 'dynamic CRT dependency detected' }
       - name: Probe smoke test
         run: |
-          windows/native-spike/build/FocusLabWinLiveSpike.exe --probe-only --report-json windows/native-spike/build/probe.json
-          Get-Content windows/native-spike/build/probe.json
+          $probe = Join-Path (Get-Location) 'windows/native-spike/build/probe.json'
+          windows/native-spike/build/FocusLabWinLiveSpike.exe --probe-only --report-json $probe
+          if (-not (Test-Path $probe)) { throw "probe report was not written: $probe" }
+          Get-Content $probe
       - name: Package and verify
         run: |
           $stage = 'windows/native-spike/build/package'
