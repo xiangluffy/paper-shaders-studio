@@ -1807,6 +1807,7 @@ export default function App() {
         }`}
         onPointerEnter={() => {
           setShortcutHover(true);
+          setShortcutDismissed(false);
           wakeHud();
         }}
         onPointerLeave={() => {
