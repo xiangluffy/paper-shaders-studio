@@ -289,9 +289,12 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
   config.width = static_cast<uint32_t>((std::max)(1L, monitor.rect.right - monitor.rect.left));
   config.height = static_cast<uint32_t>((std::max)(1L, monitor.rect.bottom - monitor.rect.top));
   MediaPlayer player;
+  const ULONGLONG started = GetTickCount64();
   player.Initialize(config, [&](const PlayerEvent& event) {
-    if (event.type == focuslab::native::EventType::FirstFrame) {
-      diag.firstFrameMs = static_cast<uint64_t>(GetTickCount64());
+    if (event.type == focuslab::native::EventType::FirstFrame && diag.firstFrameMs == 0)
+      diag.firstFrameMs = static_cast<uint64_t>(GetTickCount64() - started);
+    if (event.type == focuslab::native::EventType::LoadedMetadata || event.type == focuslab::native::EventType::FirstFrame) {
+      diag.videoWidth = player.VideoWidth(); diag.videoHeight = player.VideoHeight(); diag.durationSec = player.Duration();
     }
     if (event.type == focuslab::native::EventType::LoopWrap) diag.loopCount = event.loopWrapCount;
     if (event.type == focuslab::native::EventType::Error && diag.error.hr == S_OK) {
@@ -300,12 +303,9 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
   });
   HRESULT hr = player.Open(options.mp4);
   if (FAILED(hr)) SetError(diag, L"media_open", hr, L"MediaPlayer.Open");
-  if (SUCCEEDED(hr)) hr = player.BindSurface(host.Window(), options.surface == SurfaceMode::DComp ? SurfaceTarget::DComp : SurfaceTarget::Layered);
-  if (FAILED(hr)) SetError(diag, L"host_mount", hr, L"MediaPlayer.BindSurface");
   if (SUCCEEDED(hr)) hr = player.Play();
   if (FAILED(hr)) SetError(diag, L"playback_start", hr, L"MediaPlayer.Play");
 
-  const ULONGLONG started = GetTickCount64();
   bool running = SUCCEEDED(hr);
   SetTimer(nullptr, 1, 16, nullptr);
   while (running) {
@@ -322,18 +322,28 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     }
     if (!options.stopFile.empty() && FileExists(options.stopFile)) { diag.exitReason = L"stop-file"; running = false; }
     if (options.durationSec > 0 && GetTickCount64() - started >= static_cast<ULONGLONG>(options.durationSec) * 1000ULL) { diag.exitReason = L"duration"; running = false; }
+    if (!player.HasFirstFrame() && GetTickCount64() - started >= 10000ULL) {
+      SetError(diag, L"first_frame_timeout", HRESULT_FROM_WIN32(ERROR_TIMEOUT), L"no video frame within 10 seconds");
+      diag.exitReason = L"first-frame-timeout"; running = false;
+    }
     if (diag.error.hr != S_OK) running = false;
     Sleep(8);
   }
   KillTimer(nullptr, 1);
   if (diag.exitReason.empty()) diag.exitReason = L"completed";
-  diag.videoWidth = static_cast<uint32_t>(player.Duration() > 0 ? diag.videoWidth : diag.videoWidth);
+  diag.videoWidth = player.VideoWidth(); diag.videoHeight = player.VideoHeight();
   diag.durationSec = player.Duration() > 0 ? player.Duration() : diag.durationSec;
   diag.loopCount = player.LoopWrapCount();
   player.Stop();
   player.Shutdown();
+  const HWND savedHostHwnd = diag.hostHwnd;
+  const HWND savedChildHwnd = diag.childHwnd;
+  const std::wstring savedExitReason = diag.exitReason;
   host.Destroy(diag);
-  diag.exitRestored = true;
+  diag.hostHwnd = savedHostHwnd;
+  diag.childHwnd = savedChildHwnd;
+  diag.exitReason = savedExitReason;
+  diag.exitRestored = !IsWindow(savedChildHwnd);
   WriteReport(options.reportJson, diag);
   MFShutdown();
   CoUninitialize();

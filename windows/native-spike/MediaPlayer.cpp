@@ -4,6 +4,7 @@
 #include <mferror.h>
 #include <sstream>
 #include <utility>
+#include <windows.h>
 
 namespace focuslab::native {
 namespace {
@@ -57,9 +58,11 @@ HRESULT MediaPlayer::Initialize(const PlayerConfig& config, EventSink sink) {
     return hr;
   }
   attrs->SetUnknown(MF_MEDIA_ENGINE_CALLBACK, this);
+  attrs->SetUnknown(MF_MEDIA_ENGINE_DXGI_MANAGER, dxgiManager_.Get());
   attrs->SetUINT32(MF_MEDIA_ENGINE_AUDIO_CATEGORY, AudioCategory_GameMedia);
   attrs->SetUINT32(MF_MEDIA_ENGINE_CONTENT_PROTECTION_FLAGS, 0);
-  attrs->SetUINT32(MF_MEDIA_ENGINE_VIDEO_OUTPUT_FORMAT, MFVideoFormat_ARGB32.Data1);
+  attrs->SetUINT32(MF_MEDIA_ENGINE_VIDEO_OUTPUT_FORMAT,
+                   static_cast<UINT32>(DXGI_FORMAT_B8G8R8A8_UNORM));
   hr = CoCreateInstance(CLSID_MFMediaEngineClassFactory, nullptr,
                         CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&engineFactory_));
   if (FAILED(hr)) {
@@ -81,6 +84,7 @@ HRESULT MediaPlayer::Initialize(const PlayerConfig& config, EventSink sink) {
   engine_->SetAutoPlay(FALSE);
   engine_->SetLoop(loop_);
   engine_->SetMuted(muted_);
+  playRequested_ = false;
   ready_ = true;
   Notify(EventType::SurfaceBound, S_OK, kStageDComp, "surface-ready");
   return S_OK;
@@ -170,6 +174,7 @@ HRESULT MediaPlayer::Open(const std::wstring& path) {
   SysFreeString(source);
   if (FAILED(hr)) { Fail(hr, kStageSource, "IMFMediaEngine::SetSource"); return hr; }
   ready_ = false; firstFrame_ = false; playing_ = false; currentTime_ = 0; duration_ = 0; loopWrapCount_ = 0;
+  playRequested_ = false; videoWidth_ = 0; videoHeight_ = 0;
   transferPending_ = true;
   return S_OK;
 }
@@ -178,7 +183,7 @@ HRESULT MediaPlayer::Play() {
   if (!engine_) return E_UNEXPECTED;
   HRESULT hr = engine_->Play();
   if (FAILED(hr)) { Fail(hr, kStageSource, "IMFMediaEngine::Play"); return hr; }
-  playing_ = true; Notify(EventType::Playing); return S_OK;
+  playRequested_ = true; playing_ = true; Notify(EventType::Playing); return S_OK;
 }
 
 HRESULT MediaPlayer::Pause() {
@@ -192,7 +197,7 @@ HRESULT MediaPlayer::Stop() {
   if (!engine_) return E_UNEXPECTED;
   HRESULT hr = engine_->Pause();
   if (SUCCEEDED(hr)) hr = engine_->SetCurrentTime(0);
-  playing_ = false; firstFrame_ = false; transferPending_ = false;
+  playing_ = false; playRequested_ = false; firstFrame_ = false; transferPending_ = false;
   if (FAILED(hr)) Fail(hr, kStageSource, "IMFMediaEngine::Stop");
   return hr;
 }
@@ -250,11 +255,15 @@ HRESULT MediaPlayer::TransferFrame() {
 
 HRESULT MediaPlayer::Tick() {
   if (!engine_ || !engineEx_) return E_UNEXPECTED;
+  LONGLONG pts = 0;
+  const HRESULT tick = engine_->OnVideoStreamTick(&pts);
+  if (tick != S_OK) return S_FALSE;
   const double now = engine_->GetCurrentTime();
   const double duration = engine_->GetDuration();
   if (duration_ > 0 && now + 0.05 < currentTime_) { ++loopWrapCount_; Notify(EventType::LoopWrap); }
   currentTime_ = now; duration_ = duration;
   HRESULT hr = TransferFrame();
+  if (hr == MF_E_NO_VIDEO_SAMPLE_AVAILABLE) return S_FALSE;
   if (SUCCEEDED(hr)) Notify(EventType::TimeUpdate);
   return hr;
 }
@@ -262,8 +271,12 @@ HRESULT MediaPlayer::Tick() {
 HRESULT STDMETHODCALLTYPE MediaPlayer::EventNotify(DWORD event, DWORD_PTR param1, DWORD param2) {
   (void)param1;
   switch (event) {
-    case MF_MEDIA_ENGINE_EVENT_CANPLAY: ready_ = true; transferPending_ = true; Notify(EventType::CanPlay); break;
-    case MF_MEDIA_ENGINE_EVENT_LOADEDMETADATA: Notify(EventType::LoadedMetadata); break;
+    case MF_MEDIA_ENGINE_EVENT_CANPLAY:
+      ready_ = true; transferPending_ = true;
+      if (playRequested_) { const HRESULT playHr = engine_->Play(); if (SUCCEEDED(playHr)) playing_ = true; }
+      Notify(EventType::CanPlay); break;
+    case MF_MEDIA_ENGINE_EVENT_LOADEDMETADATA:
+      engineEx_->GetNativeVideoSize(&videoWidth_, &videoHeight_); duration_ = engine_->GetDuration(); Notify(EventType::LoadedMetadata); break;
     case MF_MEDIA_ENGINE_EVENT_PLAY: playing_ = true; Notify(EventType::Playing); break;
     case MF_MEDIA_ENGINE_EVENT_PAUSE: playing_ = false; Notify(EventType::Paused); break;
     case MF_MEDIA_ENGINE_EVENT_ENDED: playing_ = false; Notify(EventType::Ended); break;
@@ -309,11 +322,14 @@ void MediaPlayer::Fail(HRESULT hr, uint32_t stage, const char* operation) {
 }
 
 std::string MediaPlayer::HrText(HRESULT hr) {
-  char* message = nullptr;
+  wchar_t* message = nullptr;
   const DWORD flags = FORMAT_MESSAGE_ALLOCATE_BUFFER | FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS;
-  const DWORD length = FormatMessageA(flags, nullptr, static_cast<DWORD>(hr), 0,
-                                      reinterpret_cast<char*>(&message), 0, nullptr);
-  std::string text = length && message ? std::string(message, length) : "unknown HRESULT";
+  const DWORD length = FormatMessageW(flags, nullptr, static_cast<DWORD>(hr), 0,
+                                      reinterpret_cast<wchar_t*>(&message), 0, nullptr);
+  int utf8Length = message ? WideCharToMultiByte(CP_UTF8, 0, message, static_cast<int>(length), nullptr, 0, nullptr, nullptr) : 0;
+  std::string text(static_cast<size_t>(utf8Length), '\0');
+  if (utf8Length) WideCharToMultiByte(CP_UTF8, 0, message, static_cast<int>(length), text.data(), utf8Length, nullptr, nullptr);
+  if (!length) text = "unknown HRESULT";
   if (message) LocalFree(message);
   while (!text.empty() && (text.back() == '\r' || text.back() == '\n')) text.pop_back();
   return text;

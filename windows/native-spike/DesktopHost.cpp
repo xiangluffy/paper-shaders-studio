@@ -48,8 +48,33 @@ bool DesktopHost::CreateMessageWindow() { if (messageWindow_) return true; const
 bool DesktopHost::CreateChildWindow(const MonitorInfo& monitor, SurfaceMode mode, Diagnostics& diagnostics) {
   if (!CreateMessageWindow()) { diagnostics.error = {L"host_create", E_FAIL, GetLastError(), L"TaskbarCreated message window failed"}; return false; }
   static bool registered = false; constexpr wchar_t className[] = L"FocusLab.DesktopHost.Surface"; if (!registered) { WNDCLASSW windowClass{}; windowClass.lpfnWndProc = ChildProc; windowClass.hInstance = GetModuleHandleW(nullptr); windowClass.lpszClassName = className; if (!RegisterClassW(&windowClass) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS) return false; registered = true; }
-  const DWORD exStyle = kBaseExStyle | (mode == SurfaceMode::DComp ? WS_EX_NOREDIRECTIONBITMAP : WS_EX_LAYERED); child_ = CreateWindowExW(exStyle, className, L"FocusLab desktop media surface", kChildStyle, 0, 0, 1, 1, hostParent_, nullptr, GetModuleHandleW(nullptr), this); if (!child_) return false; if (mode == SurfaceMode::Layered) SetLayeredWindowAttributes(child_, 0, 255, LWA_ALPHA);
-  const POINT origin = ParentPoint(hostParent_, monitor.rect.left, monitor.rect.top); const HWND insertAfter = raised_ ? defView_ : HWND_TOP; if (!SetWindowPos(child_, insertAfter, origin.x, origin.y, monitor.rect.right - monitor.rect.left, monitor.rect.bottom - monitor.rect.top, SWP_NOACTIVATE | SWP_SHOWWINDOW)) { DestroyWindow(child_); child_ = nullptr; return false; }
+  auto fail = [&](const wchar_t* api, DWORD error) { diagnostics.error = {L"host_mount", HRESULT_FROM_WIN32(error ? error : ERROR_FUNCTION_FAILED), error ? error : ERROR_FUNCTION_FAILED, std::wstring(api) + L" failed"}; };
+  const DWORD exStyle = kBaseExStyle | (mode == SurfaceMode::DComp ? WS_EX_NOREDIRECTIONBITMAP : WS_EX_LAYERED);
+  if (mode == SurfaceMode::Layered) {
+    SetLastError(ERROR_SUCCESS);
+    child_ = CreateWindowExW(exStyle, className, L"FocusLab desktop media surface", WS_POPUP | WS_CLIPSIBLINGS | WS_CLIPCHILDREN,
+                             0, 0, 1, 1, nullptr, nullptr, GetModuleHandleW(nullptr), this);
+    if (!child_) { fail(L"CreateWindowExW(layered popup)", GetLastError()); return false; }
+    SetLastError(ERROR_SUCCESS);
+    if (!SetLayeredWindowAttributes(child_, 0, 255, LWA_ALPHA)) { const DWORD error = GetLastError(); DestroyWindow(child_); child_ = nullptr; fail(L"SetLayeredWindowAttributes", error); return false; }
+    SetLastError(ERROR_SUCCESS);
+    if (!SetParent(child_, hostParent_)) { const DWORD error = GetLastError(); DestroyWindow(child_); child_ = nullptr; fail(L"SetParent(layered)", error); return false; }
+    SetLastError(ERROR_SUCCESS);
+    const LONG_PTR oldStyle = GetWindowLongPtrW(child_, GWL_STYLE);
+    if (oldStyle == 0 && GetLastError() != ERROR_SUCCESS) { const DWORD error = GetLastError(); DestroyWindow(child_); child_ = nullptr; fail(L"GetWindowLongPtrW", error); return false; }
+    SetLastError(ERROR_SUCCESS);
+    if (!SetWindowLongPtrW(child_, GWL_STYLE, (oldStyle & ~static_cast<LONG_PTR>(WS_POPUP)) | WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS | WS_CLIPCHILDREN) && GetLastError() != ERROR_SUCCESS) { const DWORD error = GetLastError(); DestroyWindow(child_); child_ = nullptr; fail(L"SetWindowLongPtrW", error); return false; }
+  } else {
+    SetLastError(ERROR_SUCCESS);
+    child_ = CreateWindowExW(exStyle, className, L"FocusLab desktop media surface", kChildStyle, 0, 0, 1, 1, hostParent_, nullptr, GetModuleHandleW(nullptr), this);
+    if (!child_) { fail(L"CreateWindowExW(dcomp child)", GetLastError()); return false; }
+  }
+  const POINT origin = ParentPoint(hostParent_, monitor.rect.left, monitor.rect.top); const HWND insertAfter = raised_ ? defView_ : HWND_TOP;
+  SetLastError(ERROR_SUCCESS);
+  if (!SetWindowPos(child_, insertAfter, origin.x, origin.y, monitor.rect.right - monitor.rect.left, monitor.rect.bottom - monitor.rect.top,
+                    SWP_NOACTIVATE | SWP_SHOWWINDOW | (mode == SurfaceMode::Layered ? SWP_FRAMECHANGED : 0))) {
+    const DWORD error = GetLastError(); DestroyWindow(child_); child_ = nullptr; fail(L"SetWindowPos", error); return false;
+  }
   monitor_ = monitor; mode_ = mode; diagnostics.hostHwnd = hostParent_; diagnostics.childHwnd = child_; diagnostics.monitorRect = monitor.rect; diagnostics.monitorDevice = monitor.device; diagnostics.dpi = monitor.dpi; diagnostics.zOrderValid = GetParent(child_) == hostParent_ && (!raised_ || GetWindow(defView_, GW_HWNDNEXT) == child_); if (!diagnostics.zOrderValid) diagnostics.error = {L"host_mount", E_FAIL, GetLastError(), L"host child z-order is not adjacent to SHELLDLL_DefView"}; return diagnostics.zOrderValid;
 }
 bool DesktopHost::Create(const MonitorInfo& monitor, SurfaceMode mode, Diagnostics& diagnostics) { Destroy(diagnostics); mode_ = mode; return Probe(diagnostics, &monitor) && CreateChildWindow(monitor, mode, diagnostics); }

@@ -79,6 +79,8 @@ class MediaPlayer final : public IMFMediaEngineNotify {
   bool IsReady() const noexcept { return ready_; }
   bool IsPlaying() const noexcept { return playing_; }
   bool HasFirstFrame() const noexcept { return firstFrame_; }
+  uint32_t VideoWidth() const noexcept { return videoWidth_; }
+  uint32_t VideoHeight() const noexcept { return videoHeight_; }
   double CurrentTime() const noexcept { return currentTime_; }
   double Duration() const noexcept { return duration_; }
   uint64_t LoopWrapCount() const noexcept { return loopWrapCount_; }
@@ -116,6 +118,9 @@ class MediaPlayer final : public IMFMediaEngineNotify {
   bool loop_ = true;
   bool muted_ = true;
   bool transferPending_ = false;
+  bool playRequested_ = false;
+  uint32_t videoWidth_ = 0;
+  uint32_t videoHeight_ = 0;
   uint64_t loopWrapCount_ = 0;
   double currentTime_ = 0;
   double duration_ = 0;
