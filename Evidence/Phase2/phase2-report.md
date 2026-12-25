@@ -46,31 +46,27 @@ Independent port-conflict regression subsequently passed without a GUI window: a
 
 ## Windows Actions
 
-Final source run [51670626319](https://github.com/xiangluffy/paper-shaders-studio/actions/runs/51670626319), head `6a8fa5b8b64f2c79adf3423833e3fbceabe3020f`, **succeeded**. Later branch changes affect only Mac/frontend/docs, not this Windows source/workflow.
+Final source run [51750734009](https://github.com/xiangluffy/paper-shaders-studio/actions/runs/51750734009), head `9be40f0329ab76f3cce8e198068d451f0fc93aa0`, **succeeded**. It includes the one-click request/status/cancel pairing routes, DPAPI persistence, and the actual HTTP/browser-schema validation; the preceding run51750492713 failed only because its self-test expected omitted JSON null rather than a null terminal token field, then was corrected in `9be40f0`.
 
-Verified intermediate [51666581429](https://github.com/xiangluffy/paper-shaders-studio/actions/runs/51666581429), head `5d11d97bca628f17d1ad4feba5a47c2409afcf4e`, succeeded: compile, DPAPI/file/state tests, actual HTTP host/origin/auth/PNA/version/revoke tests, published EXE self-test and actual C#→TypeScript status validation.
-
-Final outer [artifact17801783401](https://github.com/xiangluffy/paper-shaders-studio/actions/runs/51670626319/artifacts/17801783401) (`FocusLab-Wallpaper-Helper-Windows-x64`) is83704766 bytes. Actual inner `FocusLab-Wallpaper-Helper-Windows-x64.zip` is83938733 bytes, SHA `ddb3b2313e9fe48f048236a743425768e009b40900261c7187ac5647974877c2`. Different archives; sizes/hashes are not interchangeable. Downloaded and extracted contents:
+Final outer [artifact17834098479](https://github.com/xiangluffy/paper-shaders-studio/actions/runs/51750734009/artifacts/17834098479) (`FocusLab-Wallpaper-Helper-Windows-x64`) is 83704622 bytes with digest `sha256:864e9556ada02643a20330dd0031d0a8daf57e4acb4f55d35c6a5fa3bb13a619`. The downloaded inner `FocusLab-Wallpaper-Helper-Windows-x64.zip` is 83942792 bytes, SHA `9f0bc2ed93e1e23ecf65e4aab9fad124c1527ffd806d1b55c0cc821eb0c31c66`; the adjacent `.sha256` file matches. These outer and inner archives are distinct and their hashes must not be interchanged. `unzip -t` and extraction passed with:
 
 | File | Bytes |
 | --- | ---: |
-| FocusLabHelper.exe | 201007639 |
-| FocusLabHelper.pdb | 52688 |
+| FocusLabHelper.exe | 201011735 |
+| FocusLabHelper.pdb | 53868 |
 | FocusLabHelper.staticwebassets.endpoints.json | 53 |
 | INSTALL.txt | 1039 |
 | RUNTIME.json | 763 |
-| status-fixture.json | 322 |
+| status-fixture.json | 324 |
 | web.config | 481 |
 
-Downloaded outer-container SHA is `3da8f7c4e206b83cee50a2c3de5e2c80432e8c6707e8e3288afe3e540614c9e9`; archive integrity check and actual inner extraction passed. The extracted status fixture also passed the current real TypeScript client locally.
-
-Package is **self-contained x64**, not the earlier sub-2MB framework-dependent claim. Runtimeconfig includes .NETCore/WindowsDesktop/ASP.NET10.0.16 and requires no external shared framework. Including these runtimes avoids any SDK/ASP.NET installation on XZ-PC at the cost of about84MB ZIP. It is unsigned. Windows visible desktop/Explorer/Win+D/150%DPI/RTX decode and Chrome/Edge LNA remain Ace Phase3.
+The package remains self-contained x64 and unsigned; it includes .NET/WindowsDesktop/ASP.NET runtime components and needs no SDK or shared runtime installation. Windows visible desktop/Explorer/Win+D/150%DPI/RTX decode and Chrome/Edge LNA remain Ace Phase3.
 
 ## Ace: no SDK or Git
 
 1. Open final successful Actions run above, download Artifacts → `FocusLab-Wallpaper-Helper-Windows-x64`. Extract outer GitHub ZIP, then inner same-stem ZIP. Check inner hash using `Get-FileHash` against its `.sha256` file.
 2. Double-click `FocusLabHelper.exe`; if SmartScreen appears, More info → Run anyway only after checking source. Test package is unsigned. Tray has manual controls, revoke-all and exit. `./FocusLabHelper.exe --register-wake` registers pure wake; `--unregister-wake` removes only this installation's URI; `--revoke` removes DPAPI pairings.
-3. Download/extract source ZIP: `https://github.com/xiangluffy/paper-shaders-studio/archive/6a8fa5b8b64f2c79adf3423833e3fbceabe3020f.zip`. Use existing Node:
+3. Download/extract source ZIP: `https://github.com/xiangluffy/paper-shaders-studio/archive/9be40f0329ab76f3cce8e198068d451f0fc93aa0.zip`. Use existing Node:
 
 ```powershell
 npm ci
