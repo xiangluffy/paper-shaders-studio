@@ -27,6 +27,7 @@
     <ClCompile Include="main.cpp" /><ClCompile Include="Protocol.cpp" /><ClCompile Include="TokenStore.cpp" /><ClCompile Include="DisplayService.cpp" /><ClCompile Include="MediaHost.cpp" /><ClCompile Include="WallpaperService.cpp" /><ClCompile Include="HttpServer.cpp" /><ClCompile Include="SelfTest.cpp" />
   </ItemGroup>
   <ItemGroup><ClInclude Include="Protocol.h" /><ClInclude Include="TokenStore.h" /><ClInclude Include="DisplayService.h" /><ClInclude Include="MediaHost.h" /><ClInclude Include="WallpaperService.h" /><ClInclude Include="HttpServer.h" /><ClInclude Include="SelfTest.h" /></ItemGroup>
+  <ItemGroup><ResourceCompile Include="FocusLabHelperNative.rc" /></ItemGroup>
   <ItemGroup><None Include="FocusLabHelperNative.manifest" /></ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
 </Project>

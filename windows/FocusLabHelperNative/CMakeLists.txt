@@ -10,6 +10,7 @@ add_executable(FocusLabHelperNative
   WallpaperService.cpp
   HttpServer.cpp
   SelfTest.cpp
+  FocusLabHelperNative.rc
 )
 target_compile_features(FocusLabHelperNative PRIVATE cxx_std_20)
 target_compile_definitions(FocusLabHelperNative PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX _WIN32_WINNT=0x0A00)

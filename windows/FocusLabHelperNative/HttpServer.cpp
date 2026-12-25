@@ -14,6 +14,15 @@
 
 namespace focuslab::native {
 namespace {
+std::string JsonOperation(const Operation& operation) {
+  std::string result = "{\"id\":" + JsonString(operation.id) + ",\"kind\":" + JsonString(operation.kind) +
+                       ",\"state\":" + JsonString(operation.state) + ",\"createdAt\":" + JsonString(operation.createdAt) +
+                       ",\"updatedAt\":" + JsonString(operation.updatedAt);
+  if (!operation.errorMessage.empty()) result += ",\"error\":{\"code\":" + JsonString(operation.errorCode) +
+      ",\"message\":" + JsonString(operation.errorMessage) + ",\"retryable\":false}";
+  if (!operation.topologyRevision.empty()) result += ",\"displayTopologyRevision\":" + JsonString(operation.topologyRevision);
+  return result + "}";
+}
 std::string RequestId() { return NewId(); }
 std::string StatusReason(int status) {
   switch (status) {

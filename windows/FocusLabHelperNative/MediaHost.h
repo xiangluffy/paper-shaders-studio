@@ -2,6 +2,8 @@
 
 #include "DisplayService.h"
 
+#include <windows.h>
+
 #include <string>
 
 namespace focuslab::native {
