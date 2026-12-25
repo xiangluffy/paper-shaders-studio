@@ -10,6 +10,9 @@
 #include <memory>
 #include <thread>
 #include <atomic>
+#include <condition_variable>
+#include <future>
+#include <mutex>
 
 namespace focuslab::native {
 
@@ -29,7 +32,7 @@ class MediaHost final {
   bool Resume();
   bool Stop();
   bool Reveal();
-  bool Attached() const noexcept { return desktop_ && desktop_->IsMounted(); }
+  bool Attached() const noexcept { return attached_.load(); }
   const std::wstring& Path() const noexcept { return path_; }
 
  private:
@@ -43,6 +46,11 @@ class MediaHost final {
   std::atomic_bool paused_{false};
   std::atomic_bool ticking_{false};
   std::thread ticker_;
+  std::atomic_bool attached_{false};
+  std::atomic_bool stopRequested_{false};
+  std::atomic_bool pauseRequested_{false};
+  std::atomic_bool resumeRequested_{false};
+  mutable std::mutex lifecycleMutex_;
 };
 
 }  // namespace focuslab::native
