@@ -51,7 +51,7 @@ export function ImagePalettePopover({
     <aside
       role="dialog"
       aria-label="传图提取关键配色"
-      className="studio-glass-drawer animate-[helperGuideIn_150ms_cubic-bezier(0.16,1,0.3,1)] fixed bottom-[104px] left-1/2 z-40 w-[min(300px,92vw)] -translate-x-1/2 overflow-hidden rounded-2xl p-3.5 text-slate-100"
+      className="studio-glass-drawer animate-[helperGuideIn_150ms_cubic-bezier(0.16,1,0.3,1)] fixed inset-x-0 bottom-[104px] z-40 mx-auto w-[min(300px,92vw)] overflow-hidden rounded-2xl p-3.5 text-slate-100"
     >
       {/* Header */}
       <div className="flex items-center justify-between gap-2">
