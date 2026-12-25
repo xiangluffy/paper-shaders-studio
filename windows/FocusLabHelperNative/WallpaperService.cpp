@@ -94,12 +94,18 @@ Operation WallpaperService::Cancel(const std::string& id) {
   return it->second;
 }
 
-Operation WallpaperService::Control(const std::string& action, const std::string& target) {
+Operation WallpaperService::Control(const std::string& action, const std::string& target, const std::string& idempotencyKey) {
   std::lock_guard lock(mutex_);
+  if (!idempotencyKey.empty()) {
+    const auto previous = idempotency_.find(idempotencyKey);
+    if (previous != idempotency_.end()) return operations_[previous->second];
+  }
   Operation operation{NewId("op_"), "control", "completed", IsoNow(), IsoNow()};
   if (action != "pause" && action != "resume" && action != "stop") {
     operation.state = "failed"; operation.errorCode = "invalid_state"; operation.errorMessage = "Unknown control action";
-    operations_[operation.id] = operation; return operation;
+    operations_[operation.id] = operation;
+    if (!idempotencyKey.empty()) idempotency_[idempotencyKey] = operation.id;
+    return operation;
   }
   const auto selected = Resolve(target);
   for (const auto& display : selected) {
@@ -113,6 +119,7 @@ Operation WallpaperService::Control(const std::string& action, const std::string
     else { it->second.host->Stop(); it->second.host.reset(); it->second.state = "idle"; it->second.mode = "static"; }
   }
   operations_[operation.id] = operation;
+  if (!idempotencyKey.empty()) idempotency_[idempotencyKey] = operation.id;
   ++stateRevision_; updatedAt_ = operation.updatedAt;
   return operation;
 }

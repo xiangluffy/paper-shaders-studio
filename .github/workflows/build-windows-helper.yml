@@ -36,11 +36,12 @@ jobs:
             windows/FocusLabHelperNative/TokenStore.cpp windows/FocusLabHelperNative/DisplayService.cpp `
             windows/FocusLabHelperNative/MediaHost.cpp windows/FocusLabHelperNative/WallpaperService.cpp `
             windows/FocusLabHelperNative/HttpServer.cpp windows/FocusLabHelperNative/SelfTest.cpp `
+            windows/native-spike/spike_helpers.cpp windows/native-spike/DesktopHost.cpp windows/native-spike/MediaPlayer.cpp `
             build/native-helper/FocusLabHelperNative.res `
             /Fe:build/native-helper/FocusLabHelper.exe `
             /link /SUBSYSTEM:WINDOWS /ENTRY:wWinMainCRTStartup /OUT:build/native-helper/FocusLabHelper.exe `
             user32.lib gdi32.lib shell32.lib ole32.lib oleaut32.lib advapi32.lib crypt32.lib bcrypt.lib `
-            ws2_32.lib shlwapi.lib propsys.lib mfplat.lib mfreadwrite.lib mfuuid.lib
+            ws2_32.lib shlwapi.lib propsys.lib mfplat.lib mfreadwrite.lib mfuuid.lib d3d11.lib dxgi.lib dcomp.lib
       - name: Verify system-only dependencies
         run: |
           dumpbin /dependents build/native-helper/FocusLabHelper.exe | Tee-Object build/native-helper/dependents.txt

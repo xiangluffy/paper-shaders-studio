@@ -1,10 +1,13 @@
 #pragma once
 
 #include "DisplayService.h"
+#include "../native-spike/spike.h"
+#include "../native-spike/MediaPlayer.h"
 
 #include <windows.h>
 
 #include <string>
+#include <memory>
 
 namespace focuslab::native {
 
@@ -24,7 +27,7 @@ class MediaHost final {
   bool Resume();
   bool Stop();
   bool Reveal();
-  bool Attached() const noexcept { return child_ != nullptr; }
+  bool Attached() const noexcept { return desktop_ && desktop_->IsMounted(); }
   const std::wstring& Path() const noexcept { return path_; }
 
  private:
@@ -32,8 +35,8 @@ class MediaHost final {
   bool ValidateMedia(const std::wstring& path, const std::string& resolution) const;
   static HWND ResolveDesktopHost();
 
-  HWND parent_ = nullptr;
-  HWND child_ = nullptr;
+  std::unique_ptr<DesktopHost> desktop_;
+  std::unique_ptr<MediaPlayer> player_;
   std::wstring path_;
   bool paused_ = false;
 };

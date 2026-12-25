@@ -36,7 +36,7 @@ class WallpaperService final {
   std::optional<Operation> GetOperation(const std::string& id) const;
   std::optional<Operation> FindIdempotency(const std::string& key) const;
   Operation Cancel(const std::string& id);
-  Operation Control(const std::string& action, const std::string& target);
+  Operation Control(const std::string& action, const std::string& target, const std::string& idempotencyKey = {});
   Operation Apply(const std::string& kind, const std::string& body, const std::string& contentType,
                   const std::string& target, const std::string& resolution, const std::string& title,
                   const std::string& idempotencyKey);

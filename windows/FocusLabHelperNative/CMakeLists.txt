@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.24)
 project(FocusLabHelperNative LANGUAGES CXX)
 
-add_executable(FocusLabHelperNative
+add_executable(FocusLabHelperNative WIN32
   main.cpp
   Protocol.cpp
   TokenStore.cpp

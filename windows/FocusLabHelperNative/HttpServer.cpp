@@ -1,7 +1,7 @@
-#include "HttpServer.h"
-
 #include <winsock2.h>
 #include <ws2tcpip.h>
+
+#include "HttpServer.h"
 
 #include <algorithm>
 #include <cctype>
@@ -39,6 +39,17 @@ std::string StatusReason(int status) {
     case 426: return "Upgrade Required";
     default: return "Internal Server Error";
   }
+void AddCorsHeaders(HttpResponse& response, const HttpRequest& request) {
+  const auto origin = Header(request, "origin");
+  if (origin.empty()) return;
+  response.headers["Access-Control-Allow-Origin"] = origin;
+  response.headers["Access-Control-Allow-Headers"] =
+      "Origin, Accept, Authorization, Content-Type, Idempotency-Key, X-FocusLab-Protocol, X-FocusLab-Target, X-FocusLab-Resolution, X-FocusLab-Title, X-FocusLab-Topology-Revision, X-FocusLab-Operation-Id, Access-Control-Request-Private-Network";
+  response.headers["Access-Control-Allow-Methods"] = "GET, POST, OPTIONS";
+  response.headers["Access-Control-Expose-Headers"] = "X-FocusLab-Protocol, X-FocusLab-Topology-Revision, X-FocusLab-Operation-Id";
+  response.headers["Vary"] = "Origin, Access-Control-Request-Headers, Access-Control-Request-Method, Access-Control-Request-Private-Network";
+  if (Header(request, "access-control-request-private-network") == "true") response.headers["Access-Control-Allow-Private-Network"] = "true";
+}
 }
 }  // namespace
 
@@ -120,7 +131,7 @@ HttpResponse HelperService::Handle(const HttpRequest& request) {
                                                  : EnvelopeOk(id, JsonOperation(operation), operation.id);
   } else if (request.method == "POST" && path == "/wallpaper/control") {
     if (!Authorize(request, response)) return response;
-    const auto operation = wallpaper_.Control(JsonField(request.body, "action"), JsonField(request.body, "target").empty() ? Query(request.target, "target") : JsonField(request.body, "target"));
+    const auto operation = wallpaper_.Control(JsonField(request.body, "action"), JsonField(request.body, "target").empty() ? Query(request.target, "target") : JsonField(request.body, "target"), Header(request, "idempotency-key"));
     response.status = operation.state == "failed" ? 409 : 200;
     response.body = operation.state == "failed" ? EnvelopeError(id, operation.errorCode.empty() ? "invalid_state" : operation.errorCode, operation.errorMessage, false, operation.id)
                                                  : EnvelopeOk(id, JsonOperation(operation), operation.id);
@@ -146,6 +157,7 @@ bool HelperService::Authorize(const HttpRequest& request, HttpResponse& response
   if (supplied.size() <= prefix.size() || Lower(supplied.substr(0, prefix.size())) != Lower(prefix) ||
       !tokens_.Authenticate(supplied.substr(prefix.size()), Header(request, "origin"))) {
     response = Error(401, "unauthorized", "Pairing token is missing or invalid", false, RequestId());
+    AddCorsHeaders(response, request);
     return false;
   }
   return true;
