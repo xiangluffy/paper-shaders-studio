@@ -85,7 +85,8 @@ export function BottomDock({
   const isFixedCount = Boolean(cap.fixed) || cap.min === cap.max;
   const canDec = !isFixedCount && colorCount > cap.min && !isRecording;
   const canInc = !isFixedCount && colorCount < cap.max && !isRecording;
-  const compactDots = colors.length > 5;
+  const compactDots = colors.length > 4;
+  const overlappingDots = colors.length > 5;
 
   return (
     <div
@@ -159,31 +160,38 @@ export function BottomDock({
 
         {/* Interactive color swatches + count stepper (- [N] +) + randomize */}
         <div className="flex shrink-0 items-center gap-2">
-          <div data-testid="dock-colors" className="flex h-7 w-[100px] min-w-[100px] max-w-[100px] items-center gap-1 overflow-hidden rounded-full border border-white/10 bg-white/[0.04] px-1.5">
-          <div
-            className={`flex min-w-0 flex-1 items-center overflow-hidden ${compactDots ? '-space-x-1.5' : 'gap-1'}`}
-            aria-label="当前主题色板"
-          >
-            {colors.map((hex, i) => (
-              <label
-                key={`swatch-${i}`}
-                title={`点击微调色槽 ${i + 1} (${hex})`}
-                className={`relative block shrink-0 cursor-pointer rounded-full ring-1 ring-white/30 transition-transform duration-150 hover:z-10 hover:scale-125 ${
-                  compactDots ? 'h-3.5 w-3.5' : 'h-4 w-4'
-                }`}
-                style={{ backgroundColor: hex }}
+          <div data-testid="dock-colors" className="flex h-7 w-[100px] min-w-[100px] max-w-[100px] shrink-0 items-center justify-center">
+            <div data-testid="palette-capsule" className="flex h-7 w-fit max-w-full items-center rounded-full border border-white/10 bg-white/[0.04]">
+              <div
+                data-testid="palette-scroll"
+                className="flex h-full w-fit max-w-full items-center overflow-x-auto overflow-y-hidden scroll-smooth rounded-full px-[5px] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+                aria-label="当前主题色板"
               >
-                <input
-                  type="color"
-                  value={/^#[0-9a-f]{6}$/i.test(hex) ? hex : '#3b82f6'}
-                  disabled={isRecording}
-                  aria-label={`微调第 ${i + 1} 个颜色`}
-                  onChange={(e) => onChangeSingleColor(i, e.target.value)}
-                  className="sr-only"
-                />
-              </label>
-            ))}
-          </div>
+                <div className={`flex w-max shrink-0 items-center ${overlappingDots ? '-space-x-1.5' : compactDots ? 'gap-0.5' : 'gap-1'}`}>
+                  {colors.map((hex, i) => (
+                    <label
+                      key={`swatch-${i}`}
+                      data-testid="palette-swatch"
+                      data-color-index={i}
+                      title={`点击微调色槽 ${i + 1} (${hex})`}
+                      className={`relative block aspect-square shrink-0 cursor-pointer rounded-full ring-1 ring-white/30 transition-transform duration-150 hover:z-10 hover:scale-125 focus-within:z-20 focus-within:ring-2 focus-within:ring-white/80 ${
+                        compactDots ? 'h-3.5 w-3.5' : 'h-4 w-4'
+                      }`}
+                      style={{ backgroundColor: hex }}
+                    >
+                      <input
+                        type="color"
+                        value={/^#[0-9a-f]{6}$/i.test(hex) ? hex : '#3b82f6'}
+                        disabled={isRecording}
+                        aria-label={`微调第 ${i + 1} 个颜色`}
+                        onChange={(e) => onChangeSingleColor(i, e.target.value)}
+                        className="sr-only"
+                      />
+                    </label>
+                  ))}
+                </div>
+              </div>
+            </div>
           </div>
 
           {/* Color count stepper: - [N] + */}
