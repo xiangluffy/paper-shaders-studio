@@ -339,6 +339,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
   if (FAILED(hr)) SetError(diag, L"playback_start", hr, L"MediaPlayer.Play");
 
   bool running = SUCCEEDED(hr);
+  ULONGLONG lastRebindAttempt = 0;
+  ULONGLONG unhealthySince = 0;
   const DWORD mainThreadId = GetCurrentThreadId();
   std::atomic<bool> mainExited{false};
   std::thread watchdog;
@@ -378,17 +380,29 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
       host.Pump(message.message, message.wParam, message.lParam);
       TranslateMessage(&message); DispatchMessageW(&message);
     }
-    player.Tick();
-    if (g_rebindRequested) {
-      g_rebindRequested = false; ++diag.explorerRebuilds;
+    const HRESULT tickHr = player.Tick();
+    if (FAILED(tickHr) && tickHr != S_FALSE && diag.error.hr == S_OK) SetError(diag, L"transfer", tickHr, "MediaPlayer.Tick");
+    const ULONGLONG now = GetTickCount64();
+    if ((g_rebindRequested || !host.IsMounted()) && now - lastRebindAttempt >= 250ULL) {
+      g_rebindRequested = false;
+      lastRebindAttempt = now;
       Diagnostics rebindDiagnostics;
       if (!host.Rebind(rebindDiagnostics)) {
-        SetError(diag, L"desktop_watchdog", HRESULT_FROM_WIN32(ERROR_TIMEOUT), L"desktop host rebind failed");
+        if (!unhealthySince) unhealthySince = now;
+        if (now - unhealthySince >= 5000ULL) {
+          SetError(diag, L"desktop_watchdog", HRESULT_FROM_WIN32(ERROR_TIMEOUT), L"desktop host did not recover within 5 seconds");
+          diag.exitReason = L"error"; running = false;
+        }
       } else {
         diag.hostHwnd = rebindDiagnostics.hostHwnd; diag.defViewHwnd = rebindDiagnostics.defViewHwnd; diag.workerWHwnd = rebindDiagnostics.workerWHwnd;
-        diag.childHwnd = rebindDiagnostics.childHwnd; diag.zOrderValid = rebindDiagnostics.zOrderValid;
+        diag.childHwnd = rebindDiagnostics.childHwnd; diag.zOrderValid = rebindDiagnostics.zOrderValid; diag.monitorRect = rebindDiagnostics.monitorRect;
+        diag.monitorDevice = rebindDiagnostics.monitorDevice; diag.dpi = rebindDiagnostics.dpi; diag.raisedDesktop = rebindDiagnostics.raisedDesktop;
+        diag.progmanExStyle = rebindDiagnostics.progmanExStyle; diag.hierarchy = rebindDiagnostics.hierarchy;
         const HRESULT bindHr = player.BindSurface(host.Window(), options.surface == SurfaceMode::DComp ? SurfaceTarget::DComp : SurfaceTarget::Layered);
-        if (FAILED(bindHr)) SetError(diag, L"swapchain", bindHr, "MediaPlayer.BindSurface");
+        if (FAILED(bindHr)) {
+          if (!unhealthySince) unhealthySince = now;
+          if (now - unhealthySince >= 5000ULL) { SetError(diag, L"desktop_watchdog", bindHr, "MediaPlayer.BindSurface did not recover"); diag.exitReason = L"error"; running = false; }
+        } else { unhealthySince = 0; ++diag.explorerRebuilds; }
       }
     }
     if (!options.stopFile.empty() && FileExists(options.stopFile)) { diag.exitReason = L"stop-file"; running = false; }

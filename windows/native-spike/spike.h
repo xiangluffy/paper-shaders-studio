@@ -89,6 +89,7 @@ class DesktopHost final {
   bool Rebind(Diagnostics& diag);
   void Destroy(Diagnostics& diag);
   HWND Window() const noexcept { return child_; }
+  bool IsMounted() const noexcept;
   void SetRebuildCallback(RebuildCallback callback) noexcept { rebuildCallback_ = callback; }
   void Pump(UINT message, WPARAM wParam, LPARAM lParam);
 

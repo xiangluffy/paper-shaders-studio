@@ -18,6 +18,10 @@ POINT ParentPoint(HWND parent, LONG x, LONG y) { POINT p{x, y}; if (parent) Scre
 
 DesktopHost::~DesktopHost() { Diagnostics d; Destroy(d); if (messageWindow_) DestroyWindow(messageWindow_); if (messageClassRegistered_) UnregisterClassW(L"FocusLab.DesktopHost.Message", GetModuleHandleW(nullptr)); }
 DesktopHost* DesktopHost::FromWindow(HWND window) { return reinterpret_cast<DesktopHost*>(GetWindowLongPtrW(window, GWLP_USERDATA)); }
+bool DesktopHost::IsMounted() const noexcept {
+  return child_ && hostParent_ && defView_ && IsWindow(child_) && IsWindow(hostParent_) && IsWindow(defView_) &&
+         GetParent(child_) == hostParent_ && (!raised_ || GetWindow(defView_, GW_HWNDNEXT) == child_);
+}
 
 BOOL CALLBACK DesktopHost::MonitorEnumProc(HMONITOR monitor, HDC, LPRECT, LPARAM parameter) {
   auto* context = reinterpret_cast<MonitorContext*>(parameter); MONITORINFOEXW info{}; info.cbSize = sizeof(info); if (!GetMonitorInfoW(monitor, &info)) return TRUE;
