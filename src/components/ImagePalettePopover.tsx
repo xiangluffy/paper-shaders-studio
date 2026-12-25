@@ -66,7 +66,8 @@ export function ImagePalettePopover({
           onClick={onClose}
           aria-label="关闭取色浮层"
           title="关闭 (Esc)"
-          className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-full text-slate-400 transition hover:bg-white/[0.08] hover:text-white"
+          data-testid="image-palette-close"
+          className="flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-full text-slate-400 transition hover:bg-white/[0.08] hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#60A5FA]/60"
         >
           <X className="h-3.5 w-3.5" />
         </button>

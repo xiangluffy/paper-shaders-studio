@@ -66,7 +66,8 @@ export function ParamInspector({
             onClick={onClose}
             aria-label="关闭参数面板"
             title="关闭参数面板 (Esc)"
-            className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-full text-slate-400 transition hover:bg-white/[0.08] hover:text-white"
+            data-testid="param-inspector-close"
+            className="flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-full text-slate-400 transition hover:bg-white/[0.08] hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#60A5FA]/60"
           >
             <X className="h-3.5 w-3.5" />
           </button>
