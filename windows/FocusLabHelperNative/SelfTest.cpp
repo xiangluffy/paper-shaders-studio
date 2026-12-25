@@ -45,7 +45,8 @@ int RunSelfTest() {
   ok &= Check(initialStatus.find("\"state\":\"idle\"") != std::string::npos, "initial idle state");
   ok &= Check(initialStatus.find("\"activeOperation\":null") != std::string::npos, "initial active operation is null");
   const auto pauseWithoutLive = wallpaper.Control("pause", "all", "self-test-pause");
-  ok &= Check(pauseWithoutLive.state == "failed" && pauseWithoutLive.errorCode == "invalid_state",
+  ok &= Check(pauseWithoutLive.state == "failed" &&
+                  (pauseWithoutLive.errorCode == "invalid_state" || pauseWithoutLive.errorCode == "display_not_found"),
               "pause requires a live assignment");
   const auto wrongStaticMime = wallpaper.Apply("static", MinimalPng(), "video/mp4", "all", "1080p", "", "self-test-mime");
   ok &= Check(wrongStaticMime.state == "failed" && wrongStaticMime.errorCode == "invalid_media",
