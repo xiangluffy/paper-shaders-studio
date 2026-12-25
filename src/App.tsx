@@ -139,6 +139,8 @@ export default function App() {
   const [imagePaletteOpen, setImagePaletteOpen] = useState(false);
   const [helperGuideOpen, setHelperGuideOpen] = useState(false);
   const [shortcutOpen, setShortcutOpen] = useState(false);
+  const [shortcutHover, setShortcutHover] = useState(false);
+  const [shortcutDismissed, setShortcutDismissed] = useState(false);
   const [isDragOverImage, setIsDragOverImage] = useState(false);
   const [isExtractingImage, setIsExtractingImage] = useState(false);
   const [imageExtractError, setImageExtractError] = useState<string | null>(null);
@@ -208,11 +210,14 @@ export default function App() {
       if (drawerOpen) setDrawerOpen(false);
       if (paramOpen) setParamOpen(false);
       if (exportOpen && !isExportBusy) setExportOpen(false);
-      if (shortcutOpen) setShortcutOpen(false);
+      if (shortcutOpen || shortcutHover) {
+        setShortcutOpen(false);
+        setShortcutDismissed(true);
+      }
     };
     document.addEventListener('pointerdown', closeOnOutsidePointer);
     return () => document.removeEventListener('pointerdown', closeOnOutsidePointer);
-  }, [helperGuideOpen, imagePaletteOpen, isDragOverImage, drawerOpen, paramOpen, exportOpen, shortcutOpen, isExportBusy]);
+  }, [helperGuideOpen, imagePaletteOpen, isDragOverImage, drawerOpen, paramOpen, exportOpen, shortcutOpen, shortcutHover, isExportBusy]);
   // LUMEN interactive states
   const [lumenNativeUI, setLumenNativeUI] = useState(false);
   const [lumenExportInteractive, setLumenExportInteractive] = useState(false);
@@ -933,6 +938,11 @@ export default function App() {
         } else if (shortcutOpen) {
           e.preventDefault();
           setShortcutOpen(false);
+          setShortcutDismissed(true);
+          wakeHud();
+        } else if (shortcutHover) {
+          e.preventDefault();
+          setShortcutDismissed(true);
           wakeHud();
         } else if (lumenNativeUI || lumenExportInteractive) {
           setLumenNativeUI(false);
@@ -999,6 +1009,7 @@ export default function App() {
     helperGuideOpen,
     exportOpen,
     shortcutOpen,
+    shortcutHover,
     lumenNativeUI,
     lumenExportInteractive,
     effectiveViewMode,
@@ -1789,18 +1800,26 @@ export default function App() {
       <div
         data-shortcut-fab
         data-testid="shortcut-fab"
-        className={`group fixed bottom-24 left-4 z-40 transition-all duration-300 ${
-          effectiveHudVisible || shortcutOpen
+        className={`fixed bottom-24 left-4 z-40 transition-all duration-300 ${
+          effectiveHudVisible || shortcutOpen || (shortcutHover && !shortcutDismissed)
             ? 'translate-y-0 opacity-100'
             : 'pointer-events-none translate-y-2 opacity-0'
         }`}
-        onPointerEnter={wakeHud}
+        onPointerEnter={() => {
+          setShortcutHover(true);
+          wakeHud();
+        }}
+        onPointerLeave={() => {
+          setShortcutHover(false);
+          setShortcutDismissed(false);
+        }}
       >
         <button
           type="button"
           aria-label="查看快捷键"
           aria-expanded={shortcutOpen}
           onClick={() => {
+            setShortcutDismissed(false);
             setShortcutOpen((open) => {
               const next = !open;
               if (next) {
@@ -1821,11 +1840,11 @@ export default function App() {
         <div
           role="tooltip"
           data-testid="shortcut-card"
-          aria-hidden={!shortcutOpen}
-          className={`pointer-events-none absolute bottom-[calc(100%+10px)] left-0 w-[206px] rounded-2xl border border-white/10 bg-[#0b1220]/95 p-3 text-[11px] text-slate-300 shadow-xl backdrop-blur-md transition-all duration-150 ${
-            shortcutOpen
+          aria-hidden={!(shortcutOpen || (shortcutHover && !shortcutDismissed))}
+          className={`absolute bottom-[calc(100%+10px)] left-0 w-[206px] rounded-2xl border border-white/10 bg-[#0b1220]/95 p-3 text-[11px] text-slate-300 shadow-xl backdrop-blur-md transition-all duration-150 ${
+            shortcutOpen || (shortcutHover && !shortcutDismissed)
               ? 'translate-y-0 opacity-100'
-              : 'translate-y-1 opacity-0 group-hover:pointer-events-auto group-hover:translate-y-0 group-hover:opacity-100'
+              : 'pointer-events-none translate-y-1 opacity-0'
           }`}
         >
           <div className="mb-2 text-xs font-medium text-slate-100">快捷键</div>
