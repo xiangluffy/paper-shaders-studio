@@ -39,7 +39,7 @@ class WallpaperService final {
   Operation Control(const std::string& action, const std::string& target, const std::string& idempotencyKey = {});
   Operation Apply(const std::string& kind, const std::string& body, const std::string& contentType,
                   const std::string& target, const std::string& resolution, const std::string& title,
-                  const std::string& idempotencyKey);
+                  const std::string& idempotencyKey, const std::string& parentOperationId = {});
   void RevokeAndStop();
 
  private:
@@ -48,7 +48,11 @@ class WallpaperService final {
     std::string mode = "static";
     std::string resolution;
     std::string title;
+    std::string operationId;
+    std::string lastError;
     std::wstring path;
+    std::wstring fallbackPath;
+    std::wstring previousStaticPath;
     std::shared_ptr<MediaHost> host;
   };
 
@@ -56,6 +60,8 @@ class WallpaperService final {
   static std::string OperationJson(const Operation& operation);
   static std::string NormalizeTarget(const std::string& target);
   bool SaveMedia(const std::string& body, const std::string& kind, std::wstring& path) const;
+  void PruneMedia() const;
+  static void RemoveMedia(const std::wstring& path);
   bool ValidatePng(const std::string& body, const std::string& resolution) const;
   bool ValidateMp4(const std::string& body) const;
   std::vector<Display> Resolve(const std::string& target) const;

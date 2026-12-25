@@ -2,11 +2,14 @@
 
 #include <windows.h>
 
+#include <algorithm>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
 #include <optional>
+#include <set>
 #include <utility>
+#include <vector>
 
 namespace focuslab::native {
 namespace {
@@ -22,6 +25,15 @@ std::string JsonOperation(const Operation& operation) {
   return result + "}";
 }
 
+bool IsTerminal(const std::string& state) {
+  return state == "completed" || state == "failed" || state == "cancelled";
+}
+
+bool SetDesktopPath(const std::wstring& path) {
+  return !path.empty() && SystemParametersInfoW(SPI_SETDESKWALLPAPER, 0, const_cast<wchar_t*>(path.c_str()),
+                                                SPIF_UPDATEINIFILE | SPIF_SENDCHANGE) != FALSE;
+}
+
 }  // namespace
 
 WallpaperService::WallpaperService(std::wstring mediaDirectory) {
@@ -34,6 +46,12 @@ WallpaperService::WallpaperService(std::wstring mediaDirectory) {
   mediaDirectory_ = std::move(mediaDirectory);
   std::error_code error;
   std::filesystem::create_directories(mediaDirectory_, error);
+  // A process crash can leave upload staging files behind. They are never valid
+  // wallpaper media and must not be picked up by the retention pass.
+  for (const auto& entry : std::filesystem::directory_iterator(mediaDirectory_, error)) {
+    if (error) break;
+    if (entry.is_regular_file(error) && entry.path().extension() == L".part") std::filesystem::remove(entry.path(), error);
+  }
 }
 
 WallpaperService::~WallpaperService() { RevokeAndStop(); }
@@ -44,9 +62,15 @@ std::string WallpaperService::StatusJson(const TokenStore& tokens) const {
   std::lock_guard lock(mutex_);
   const auto displays = displays_.Enumerate();
   std::string state = "idle";
-  if (!activeOperation_.empty()) state = operations_.at(activeOperation_).state == "completed" ? "applying" : "uploading";
-  for (const auto& [id, assignment] : assignments_) if (assignment.state == "running") state = "running";
-  for (const auto& [id, assignment] : assignments_) if (assignment.state == "paused") state = "paused";
+  if (!activeOperation_.empty()) {
+    const auto operation = operations_.find(activeOperation_);
+    if (operation != operations_.end() && !IsTerminal(operation->second.state)) {
+      state = operation->second.state == "applying" ? "applying" : "uploading";
+    }
+  }
+  for (const auto& [id, assignment] : assignments_) if (!assignment.lastError.empty()) state = "error";
+  if (state != "error") for (const auto& [id, assignment] : assignments_) if (assignment.state == "running") state = "running";
+  if (state != "error" && state != "running") for (const auto& [id, assignment] : assignments_) if (assignment.state == "paused") state = "paused";
   std::string result = "{\"protocol\":\"1.0\",\"version\":\"" + std::string(kHelperVersion) +
                        "\",\"platform\":\"win32\",\"paired\":" + (tokens.IsPaired() ? "true" : "false") +
                        ",\"state\":" + JsonString(state) + ",\"stateRevision\":" + std::to_string(stateRevision_) +
@@ -60,7 +84,18 @@ std::string WallpaperService::StatusJson(const TokenStore& tokens) const {
     result += "{\"id\":" + JsonString(display.id) + ",\"name\":" + JsonString(display.name) +
               ",\"width\":" + std::to_string(display.width) + ",\"height\":" + std::to_string(display.height) +
               ",\"scale\":" + std::to_string(display.scale) + ",\"isMain\":" + (display.isMain ? "true" : "false") +
-              ",\"state\":" + JsonString(stateValue) + "}";
+              ",\"state\":" + JsonString(stateValue) + ",\"mode\":" +
+              JsonString(found == assignments_.end() ? "static" : found->second.mode) +
+              ",\"resolution\":" + JsonString(found == assignments_.end() ? "" : found->second.resolution) +
+              ",\"presetTitle\":" + JsonString(found == assignments_.end() ? "" : found->second.title) +
+              ",\"lastError\":";
+    if (found != assignments_.end()) {
+      const auto& assignment = found->second;
+      result += assignment.lastError.empty() ? "null" : JsonString(assignment.lastError);
+    } else {
+      result += "null";
+    }
+    result += "}";
   }
   result += "],\"activeOperation\":" + (activeOperation_.empty() ? "null" : JsonString(activeOperation_)) + "}";
   return result;
@@ -108,39 +143,76 @@ Operation WallpaperService::Control(const std::string& action, const std::string
     return operation;
   }
   const auto selected = Resolve(target);
+  if (selected.empty()) {
+    operation.state = "failed"; operation.errorCode = "display_not_found";
+    operation.errorMessage = "The selected display is no longer present";
+  }
   for (const auto& display : selected) {
     auto it = assignments_.find(display.id);
-    if (it == assignments_.end() || !it->second.host) {
+    if (it == assignments_.end() || it->second.mode != "live" || !it->second.host) {
       if (action != "stop") { operation.state = "failed"; operation.errorCode = "invalid_state"; operation.errorMessage = "The selected display has no live wallpaper"; break; }
       continue;
     }
-    if (action == "pause") { if (!it->second.host->Pause()) { operation.state = "failed"; break; } it->second.state = "paused"; }
-    else if (action == "resume") { if (!it->second.host->Resume()) { operation.state = "failed"; break; } it->second.state = "running"; }
-    else { it->second.host->Stop(); it->second.host.reset(); it->second.state = "idle"; it->second.mode = "static"; }
+    if (action == "pause") {
+      if (!it->second.host->Pause()) { operation.state = "failed"; operation.errorCode = "helper_error"; operation.errorMessage = "The live wallpaper could not be paused"; break; }
+      it->second.state = "paused";
+    } else if (action == "resume") {
+      if (!it->second.host->Resume()) { operation.state = "failed"; operation.errorCode = "helper_error"; operation.errorMessage = "The live wallpaper could not be resumed"; break; }
+      it->second.state = "running"; it->second.lastError.clear();
+    } else {
+      auto& assignment = it->second;
+      assignment.host->Stop(); assignment.host.reset();
+      const auto restore = !assignment.fallbackPath.empty() ? assignment.fallbackPath :
+                           !assignment.previousStaticPath.empty() ? assignment.previousStaticPath : std::wstring{};
+      if (!restore.empty() && !SetDesktopPath(restore)) {
+        assignment.state = "error"; assignment.lastError = "The fallback wallpaper could not be restored.";
+        operation.state = "failed"; operation.errorCode = "helper_error"; operation.errorMessage = assignment.lastError; break;
+      }
+      assignment.path = restore; assignment.fallbackPath.clear(); assignment.previousStaticPath.clear();
+      assignment.state = "idle"; assignment.mode = "static"; assignment.operationId.clear(); assignment.lastError.clear();
+    }
   }
   operations_[operation.id] = operation;
   if (!idempotencyKey.empty()) idempotency_[idempotencyKey] = operation.id;
   ++stateRevision_; updatedAt_ = operation.updatedAt;
+  if (operation.state == "completed") PruneMedia();
   return operation;
 }
 
 Operation WallpaperService::Apply(const std::string& kind, const std::string& body, const std::string& contentType,
                                   const std::string& target, const std::string& resolution, const std::string& title,
-                                  const std::string& idempotencyKey) {
+                                  const std::string& idempotencyKey, const std::string& parentOperationId) {
   std::lock_guard lock(mutex_);
   if (!idempotencyKey.empty()) {
     const auto previous = idempotency_.find(idempotencyKey);
     if (previous != idempotency_.end()) return operations_[previous->second];
   }
-  if (!activeOperation_.empty()) return Operation{NewId("op_"), kind, "failed", IsoNow(), IsoNow(), "busy", "Another wallpaper operation is still active"};
+  const auto operationKind = kind == "fallback" ? "fallback-frame" : kind;
+  if (!activeOperation_.empty()) return Operation{NewId("op_"), operationKind, "failed", IsoNow(), IsoNow(), "busy", "Another wallpaper operation is still active"};
   const auto expectedType = kind == "live" ? "video/mp4" : "image/png";
-  if (contentType != expectedType) return Operation{NewId("op_"), kind, "failed", IsoNow(), IsoNow(), "invalid_media", "Raw PNG or MP4 with its exact MIME is required"};
+  if (contentType != expectedType) return Operation{NewId("op_"), operationKind, "failed", IsoNow(), IsoNow(), "invalid_media", "Raw PNG or MP4 with its exact MIME is required"};
   if ((kind == "live" && !ValidateMp4(body)) || (kind != "live" && !ValidatePng(body, resolution)))
-    return Operation{NewId("op_"), kind, "failed", IsoNow(), IsoNow(), "invalid_media", "The media payload is invalid"};
+    return Operation{NewId("op_"), operationKind, "failed", IsoNow(), IsoNow(), "invalid_media", "The media payload is invalid"};
   const auto selected = Resolve(target);
-  if (selected.empty()) return Operation{NewId("op_"), kind, "failed", IsoNow(), IsoNow(), "display_not_found", "The selected display is no longer present"};
+  if (selected.empty()) return Operation{NewId("op_"), operationKind, "failed", IsoNow(), IsoNow(), "display_not_found", "The selected display is no longer present"};
+  if (kind == "fallback") {
+    const auto parent = operations_.find(parentOperationId);
+    if (parent == operations_.end() || parent->second.kind != "live" || parent->second.state != "completed" ||
+        parent->second.target != (target.empty() ? "all" : target)) {
+      return Operation{NewId("op_"), operationKind, "failed", IsoNow(), IsoNow(), "invalid_state",
+                       "Fallback frame requires the matching completed live operation"};
+    }
+    for (const auto& display : selected) {
+      const auto assignment = assignments_.find(display.id);
+      if (assignment == assignments_.end() || assignment->second.mode != "live" ||
+          assignment->second.operationId != parentOperationId) {
+        return Operation{NewId("op_"), operationKind, "failed", IsoNow(), IsoNow(), "invalid_state",
+                         "The live wallpaper was replaced on a selected display"};
+      }
+    }
+  }
   const auto topology = TopologyRevision();
-  auto operation = NewOperation(kind == "fallback" ? "fallback-frame" : kind, target, topology);
+  auto operation = NewOperation(operationKind, target.empty() ? "all" : target, topology);
   if (idempotencyKey.empty() == false) idempotency_[idempotencyKey] = operation.id;
   if (body.size() > (kind == "live" ? kLiveMaxBytes : kPngMaxBytes)) {
     operation.state = "failed"; operation.errorCode = "payload_too_large"; operation.errorMessage = "Media exceeds the size limit";
@@ -150,26 +222,43 @@ Operation WallpaperService::Apply(const std::string& kind, const std::string& bo
     else {
       bool success = true;
       for (const auto& display : selected) {
-        Assignment& assignment = assignments_[display.id];
         if (kind == "live") {
           auto host = std::make_shared<MediaHost>();
           success = host->Attach(path, display, resolution.empty() ? "4k" : resolution) && host->Reveal();
-          if (success) { assignment.host = std::move(host); assignment.state = "running"; assignment.mode = "live"; }
+          if (success) {
+            auto& assignment = assignments_[display.id];
+            const auto previousStatic = assignment.mode == "static" ? assignment.path : assignment.previousStaticPath;
+            if (assignment.host) assignment.host->Stop();
+            assignment.host = std::move(host); assignment.state = "running"; assignment.mode = "live";
+            assignment.operationId = operation.id; assignment.lastError.clear(); assignment.fallbackPath.clear();
+            assignment.previousStaticPath = previousStatic;
+            assignment.path = path; assignment.resolution = resolution.empty() ? "4k" : resolution; assignment.title = title;
+          }
+        } else if (kind == "fallback") {
+          auto& assignment = assignments_[display.id];
+          assignment.fallbackPath = path;
         } else {
-          success = SystemParametersInfoW(SPI_SETDESKWALLPAPER, 0, path.data(), SPIF_UPDATEINIFILE | SPIF_SENDCHANGE) != FALSE;
-          assignment.state = "idle"; assignment.mode = "static";
+          auto& assignment = assignments_[display.id];
+          if (assignment.host) { assignment.host->Stop(); assignment.host.reset(); }
+          success = SetDesktopPath(path);
+          if (success) {
+            assignment.state = "idle"; assignment.mode = "static"; assignment.operationId = operation.id;
+            assignment.lastError.clear(); assignment.fallbackPath.clear(); assignment.previousStaticPath.clear();
+            assignment.path = path; assignment.resolution = resolution; assignment.title = title;
+          }
         }
-        assignment.path = path; assignment.resolution = resolution; assignment.title = title;
         if (!success) break;
       }
       if (success) operation.state = "completed";
       else { operation.state = "failed"; operation.errorCode = "helper_error"; operation.errorMessage = "Windows rejected the desktop surface"; }
+      if (!success) RemoveMedia(path);
     }
   }
   operation.updatedAt = IsoNow();
   operations_[operation.id] = operation;
   activeOperation_.clear();
   ++stateRevision_; updatedAt_ = operation.updatedAt;
+  if (operation.state == "completed") PruneMedia();
   return operation;
 }
 
@@ -189,11 +278,51 @@ Operation WallpaperService::NewOperation(const std::string& kind, const std::str
 
 bool WallpaperService::SaveMedia(const std::string& body, const std::string& kind, std::wstring& path) const {
   const auto name = ToWide(NewId()) + (kind == "live" ? L".mp4" : L".png");
-  path = mediaDirectory_ + L"\\" + name;
-  std::ofstream file(path, std::ios::binary | std::ios::trunc);
+  const auto destination = mediaDirectory_ + L"\\" + name;
+  const auto staging = destination + L".part";
+  std::ofstream file(staging, std::ios::binary | std::ios::trunc);
   if (!file) return false;
   file.write(body.data(), static_cast<std::streamsize>(body.size()));
-  return file.good();
+  file.flush();
+  const bool written = file.good();
+  file.close();
+  if (!written) { RemoveMedia(staging); return false; }
+  // Rename on the same volume is atomic. The final extension is only exposed
+  // after the complete payload has been flushed and closed.
+  if (!MoveFileExW(staging.c_str(), destination.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+    RemoveMedia(staging); return false;
+  }
+  path = destination;
+  return true;
+}
+
+void WallpaperService::RemoveMedia(const std::wstring& path) {
+  if (!path.empty()) DeleteFileW(path.c_str());
+}
+
+void WallpaperService::PruneMedia() const {
+  std::error_code error;
+  std::set<std::wstring> retained;
+  for (const auto& [id, assignment] : assignments_) {
+    if (!assignment.path.empty()) retained.insert(assignment.path);
+    if (!assignment.fallbackPath.empty()) retained.insert(assignment.fallbackPath);
+    if (!assignment.previousStaticPath.empty()) retained.insert(assignment.previousStaticPath);
+  }
+  struct Candidate { std::filesystem::path path; std::filesystem::file_time_type time; };
+  std::vector<Candidate> candidates;
+  for (const auto& entry : std::filesystem::directory_iterator(mediaDirectory_, error)) {
+    if (error) break;
+    if (!entry.is_regular_file(error)) continue;
+    const auto path = entry.path();
+    if (path.extension() == L".part") { std::filesystem::remove(path, error); continue; }
+    if (path.extension() != L".png" && path.extension() != L".mp4") continue;
+    if (retained.contains(path.wstring())) continue;
+    candidates.push_back({path, entry.last_write_time(error)});
+  }
+  std::sort(candidates.begin(), candidates.end(), [](const Candidate& left, const Candidate& right) { return left.time > right.time; });
+  // Keep a small recovery window for media that is no longer assigned. This
+  // protects a just-completed operation while bounding the private cache.
+  for (size_t index = 2; index < candidates.size(); ++index) std::filesystem::remove(candidates[index].path, error);
 }
 
 bool WallpaperService::ValidatePng(const std::string& body, const std::string& resolution) const {

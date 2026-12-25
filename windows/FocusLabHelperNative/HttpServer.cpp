@@ -140,7 +140,8 @@ HttpResponse HelperService::Handle(const HttpRequest& request) {
       return response;
     }
     if (request.body.size() > (kind == std::string("live") ? kLiveMaxBytes : kPngMaxBytes)) return Error(413, "payload_too_large", "Media exceeds the size limit", false, id);
-    const auto operation = wallpaper_.Apply(kind, request.body, ContentType(request), requestValue("target", "x-focuslab-target"), requestValue("resolution", "x-focuslab-resolution"), requestValue("presetTitle", "x-focuslab-title"), key);
+    const auto operation = wallpaper_.Apply(kind, request.body, ContentType(request), requestValue("target", "x-focuslab-target"), requestValue("resolution", "x-focuslab-resolution"), requestValue("presetTitle", "x-focuslab-title"), key,
+                                            Header(request, "x-focuslab-operation-id"));
     response.status = operation.state == "completed" ? 202 : 409;
     response.reason = StatusReason(response.status);
     response.body = operation.state == "failed" ? EnvelopeError(id, operation.errorCode.empty() ? "helper_error" : operation.errorCode, operation.errorMessage, operation.errorCode == "busy", operation.id)
