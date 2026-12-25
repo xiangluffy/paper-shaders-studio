@@ -377,10 +377,6 @@ export function BottomDock({
         </div>
       </div>
 
-      {/* Ultra-subtle keyboard hint */}
-      <p className="select-none text-[11px] tracking-wide text-slate-400/75 drop-shadow-[0_1px_4px_rgba(0,0,0,0.65)]">
-        鼠标静置 3 秒自动隐藏 · P 快选抽屉 · ←/→ 切预设 · R 随机配色 · Space 暂停 · F 全屏
-      </p>
     </div>
   );
 }

@@ -138,6 +138,7 @@ export default function App() {
   const [exportOpen, setExportOpen] = useState(false);
   const [imagePaletteOpen, setImagePaletteOpen] = useState(false);
   const [helperGuideOpen, setHelperGuideOpen] = useState(false);
+  const [shortcutOpen, setShortcutOpen] = useState(false);
   const [isDragOverImage, setIsDragOverImage] = useState(false);
   const [isExtractingImage, setIsExtractingImage] = useState(false);
   const [imageExtractError, setImageExtractError] = useState<string | null>(null);
@@ -201,15 +202,17 @@ export default function App() {
     const closeOnOutsidePointer = (event: PointerEvent) => {
       const target = event.target;
       if (target instanceof Element && target.closest('[role="dialog"], [data-helper-controls]')) return;
+      if (target instanceof Element && target.closest('[data-shortcut-fab]')) return;
       if (helperGuideOpen) setHelperGuideOpen(false);
       if (imagePaletteOpen && !isDragOverImage) setImagePaletteOpen(false);
       if (drawerOpen) setDrawerOpen(false);
       if (paramOpen) setParamOpen(false);
       if (exportOpen && !isExportBusy) setExportOpen(false);
+      if (shortcutOpen) setShortcutOpen(false);
     };
     document.addEventListener('pointerdown', closeOnOutsidePointer);
     return () => document.removeEventListener('pointerdown', closeOnOutsidePointer);
-  }, [helperGuideOpen, imagePaletteOpen, isDragOverImage, drawerOpen, paramOpen, exportOpen, isExportBusy]);
+  }, [helperGuideOpen, imagePaletteOpen, isDragOverImage, drawerOpen, paramOpen, exportOpen, shortcutOpen, isExportBusy]);
   // LUMEN interactive states
   const [lumenNativeUI, setLumenNativeUI] = useState(false);
   const [lumenExportInteractive, setLumenExportInteractive] = useState(false);
@@ -927,6 +930,10 @@ export default function App() {
           e.preventDefault();
           setExportOpen(false);
           wakeHud();
+        } else if (shortcutOpen) {
+          e.preventDefault();
+          setShortcutOpen(false);
+          wakeHud();
         } else if (lumenNativeUI || lumenExportInteractive) {
           setLumenNativeUI(false);
           setLumenExportInteractive(false);
@@ -991,6 +998,7 @@ export default function App() {
     imagePaletteOpen,
     helperGuideOpen,
     exportOpen,
+    shortcutOpen,
     lumenNativeUI,
     lumenExportInteractive,
     effectiveViewMode,
@@ -1775,6 +1783,50 @@ export default function App() {
         onToggleFullscreen={() => void handleToggleFullscreen()}
         onResetDefaults={handleResetDefaults}
       />
+
+      {/* Lower-left keyboard shortcut hint. It follows the HUD fade and keeps
+          the longer help copy out of the bottom dock's layout budget. */}
+      <div
+        data-shortcut-fab
+        className={`group fixed bottom-24 left-4 z-40 transition-all duration-300 ${
+          effectiveHudVisible || shortcutOpen
+            ? 'translate-y-0 opacity-100'
+            : 'pointer-events-none translate-y-2 opacity-0'
+        }`}
+        onPointerEnter={wakeHud}
+      >
+        <button
+          type="button"
+          aria-label="查看快捷键"
+          aria-expanded={shortcutOpen}
+          onClick={() => {
+            setShortcutOpen((open) => !open);
+            wakeHud();
+          }}
+          className="studio-glass flex h-9 w-9 items-center justify-center rounded-full border border-white/10 text-sm font-semibold text-slate-200 shadow-lg transition hover:bg-white/[0.1] hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#60A5FA]/70"
+        >
+          ?
+        </button>
+        <div
+          role="tooltip"
+          aria-hidden={!shortcutOpen}
+          className={`pointer-events-none absolute bottom-[calc(100%+10px)] left-0 w-[206px] rounded-2xl border border-white/10 bg-[#0b1220]/95 p-3 text-[11px] text-slate-300 shadow-xl backdrop-blur-md transition-all duration-150 ${
+            shortcutOpen
+              ? 'translate-y-0 opacity-100'
+              : 'translate-y-1 opacity-0 group-hover:pointer-events-auto group-hover:translate-y-0 group-hover:opacity-100'
+          }`}
+        >
+          <div className="mb-2 text-xs font-medium text-slate-100">快捷键</div>
+          <div className="grid grid-cols-2 gap-x-3 gap-y-1.5">
+            <span><kbd className="font-mono text-slate-100">←/→</kbd> 切换预设</span>
+            <span><kbd className="font-mono text-slate-100">Space</kbd> 播放/暂停</span>
+            <span><kbd className="font-mono text-slate-100">R</kbd> 随机配色</span>
+            <span><kbd className="font-mono text-slate-100">P</kbd> 快选抽屉</span>
+            <span><kbd className="font-mono text-slate-100">F</kbd> 全屏</span>
+            <span><kbd className="font-mono text-slate-100">Esc</kbd> 关闭浮层</span>
+          </div>
+        </div>
+      </div>
     </main>
   );
 }
