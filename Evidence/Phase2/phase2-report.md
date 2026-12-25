@@ -1,7 +1,7 @@
 # FocusLab Helper Phase 2 acceptance record
 
 Branch `feat/desktop-helper-v1`; base `755a27f8e2cbbb7793e92d22c2f9b417cdf3ab3c`.
-Integrated implementation `4dbea2ee384901c48b71cb04e6bce2cfe61a24d7`; Windows source `6a8fa5b8b64f2c79adf3423833e3fbceabe3020f`.
+Integrated implementation `b3e4253bd1aaaf7d0c8489f6fd43234c6994738f`; final Windows source/CI head `9be40f0329ab76f3cce8e198068d451f0fc93aa0`.
 
 **Acceptance remains in progress.** Window 1 ended with the original desktop restored. Final dynamic playback, menu revoke-all and final dual-package browser downloads still require the next agreed GUI window; CI does not replace them.
 
