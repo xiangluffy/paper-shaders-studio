@@ -315,7 +315,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
   config.surfaceTarget = options.surface == SurfaceMode::DComp ? SurfaceTarget::DComp : SurfaceTarget::Layered;
   MediaPlayer player;
   const ULONGLONG started = GetTickCount64();
-  player.Initialize(config, [&](const PlayerEvent& event) {
+  HRESULT playerInit = player.Initialize(config, [&](const PlayerEvent& event) {
     if (event.type == focuslab::native::EventType::FirstFrame && diag.firstFrameMs == 0)
       diag.firstFrameMs = static_cast<uint64_t>(GetTickCount64() - started);
     if (event.type == focuslab::native::EventType::LoadedMetadata || event.type == focuslab::native::EventType::FirstFrame) {
@@ -326,6 +326,13 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
       diag.error.stage = StageName(event.stage); diag.error.hr = event.hr; diag.error.message = Utf8ToWide(event.detail);
     }
   });
+  if (FAILED(playerInit)) {
+    SetError(diag, L"device", playerInit, "MediaPlayer.Initialize");
+    diag.exitReason = L"error";
+    WriteReport(options.reportJson, diag);
+    host.Destroy(diag);
+    MFShutdown(); CoUninitialize(); return 6;
+  }
   HRESULT hr = player.Open(options.mp4);
   if (FAILED(hr)) SetError(diag, L"media_open", hr, L"MediaPlayer.Open");
   if (SUCCEEDED(hr)) hr = player.Play();
@@ -336,6 +343,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
   std::atomic<bool> mainExited{false};
   std::thread watchdog;
   if (options.durationSec > 0 || !options.stopFile.empty()) {
+    MSG queuePrime{};
+    PeekMessageW(&queuePrime, nullptr, WM_USER, WM_USER, PM_NOREMOVE);
     watchdog = std::thread([&, mainThreadId] {
       bool quitPosted = false;
       ULONGLONG quitAt = 0;
@@ -344,9 +353,11 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
         const bool durationExpired = options.durationSec > 0 && now - started > (static_cast<ULONGLONG>(options.durationSec) + 5ULL) * 1000ULL;
         const bool stopExpired = !options.stopFile.empty() && FileExists(options.stopFile);
         if ((durationExpired || stopExpired) && !quitPosted) {
-          PostThreadMessageW(mainThreadId, WM_QUIT, 0, 0); quitPosted = true; quitAt = now;
+          if (PostThreadMessageW(mainThreadId, WM_QUIT, 0, 0)) { quitPosted = true; quitAt = now; }
         } else if (quitPosted && now - quitAt > 2000ULL && !mainExited.load(std::memory_order_acquire)) {
-          Diagnostics forced = diag;
+          Diagnostics forced;
+          forced.osBuild = GetOsBuild();
+          forced.surfaceMode = SurfaceModeName(options.surface);
           forced.exitReason = L"watchdog_timeout";
           forced.error.stage = L"watchdog";
           forced.error.hr = HRESULT_FROM_WIN32(ERROR_TIMEOUT);
@@ -370,7 +381,15 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     player.Tick();
     if (g_rebindRequested) {
       g_rebindRequested = false; ++diag.explorerRebuilds;
-      host.Rebind(diag); player.BindSurface(host.Window(), options.surface == SurfaceMode::DComp ? SurfaceTarget::DComp : SurfaceTarget::Layered);
+      Diagnostics rebindDiagnostics;
+      if (!host.Rebind(rebindDiagnostics)) {
+        SetError(diag, L"desktop_watchdog", HRESULT_FROM_WIN32(ERROR_TIMEOUT), L"desktop host rebind failed");
+      } else {
+        diag.hostHwnd = rebindDiagnostics.hostHwnd; diag.defViewHwnd = rebindDiagnostics.defViewHwnd; diag.workerWHwnd = rebindDiagnostics.workerWHwnd;
+        diag.childHwnd = rebindDiagnostics.childHwnd; diag.zOrderValid = rebindDiagnostics.zOrderValid;
+        const HRESULT bindHr = player.BindSurface(host.Window(), options.surface == SurfaceMode::DComp ? SurfaceTarget::DComp : SurfaceTarget::Layered);
+        if (FAILED(bindHr)) SetError(diag, L"swapchain", bindHr, "MediaPlayer.BindSurface");
+      }
     }
     if (!options.stopFile.empty() && FileExists(options.stopFile)) { diag.exitReason = L"stop-file"; running = false; }
     if (options.durationSec > 0 && GetTickCount64() - started >= static_cast<ULONGLONG>(options.durationSec) * 1000ULL) { diag.exitReason = L"duration"; running = false; }
