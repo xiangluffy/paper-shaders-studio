@@ -58,13 +58,10 @@ HRESULT MediaPlayer::Initialize(const PlayerConfig& config, EventSink sink) {
   }
   attrs->SetUnknown(MF_MEDIA_ENGINE_CALLBACK, this);
   attrs->SetUINT32(MF_MEDIA_ENGINE_AUDIO_CATEGORY, AudioCategory_GameMedia);
-  attrs->SetUINT32(MF_MEDIA_ENGINE_CONTENT_PROTECTION_FLAGS,
-                   MF_MEDIA_ENGINE_CONTENT_PROTECTION_FLAGS_NONE);
+  attrs->SetUINT32(MF_MEDIA_ENGINE_CONTENT_PROTECTION_FLAGS, 0);
   attrs->SetUINT32(MF_MEDIA_ENGINE_REAL_TIME_MODE, TRUE);
   attrs->SetUINT32(MF_MEDIA_ENGINE_WAITFORSTABLE_STATE, TRUE);
   attrs->SetUINT32(MF_MEDIA_ENGINE_VIDEO_OUTPUT_FORMAT, MFVideoFormat_ARGB32.Data1);
-  attrs->SetUINT32(MF_MEDIA_ENGINE_FRAME_SERVER_MODE, TRUE);
-  attrs->SetUnknown(MF_MEDIA_ENGINE_DXGI_MANAGER, dxgiManager_.Get());
   hr = CoCreateInstance(CLSID_MFMediaEngineClassFactory, nullptr,
                         CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&engineFactory_));
   if (FAILED(hr)) {
@@ -255,13 +252,11 @@ HRESULT MediaPlayer::TransferFrame() {
 
 HRESULT MediaPlayer::Tick() {
   if (!engine_ || !engineEx_) return E_UNEXPECTED;
-  double now = 0, duration = 0;
-  HRESULT hr = engine_->GetCurrentTime(&now);
-  if (SUCCEEDED(hr)) hr = engine_->GetDuration(&duration);
-  if (FAILED(hr)) { Fail(hr, kStageTransfer, "IMFMediaEngine::GetCurrentTime"); return hr; }
+  const double now = engine_->GetCurrentTime();
+  const double duration = engine_->GetDuration();
   if (duration_ > 0 && now + 0.05 < currentTime_) { ++loopWrapCount_; Notify(EventType::LoopWrap); }
   currentTime_ = now; duration_ = duration;
-  hr = TransferFrame();
+  HRESULT hr = TransferFrame();
   if (SUCCEEDED(hr)) Notify(EventType::TimeUpdate);
   return hr;
 }

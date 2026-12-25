@@ -50,7 +50,7 @@ class MediaPlayer final : public IMFMediaEngineNotify {
   using EventSink = std::function<void(const PlayerEvent&)>;
 
   MediaPlayer() = default;
-  ~MediaPlayer() override;
+  ~MediaPlayer();
   MediaPlayer(const MediaPlayer&) = delete;
   MediaPlayer& operator=(const MediaPlayer&) = delete;
 
@@ -85,7 +85,7 @@ class MediaPlayer final : public IMFMediaEngineNotify {
   HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** object) override;
 
  private:
-  using ComPtr = Microsoft::WRL::ComPtr<IUnknown>;
+  template <typename T> using ComPtr = Microsoft::WRL::ComPtr<T>;
   HRESULT MakeDevice();
   HRESULT MakeSwapChain();
   HRESULT MakeDComp(HWND hostWindow);

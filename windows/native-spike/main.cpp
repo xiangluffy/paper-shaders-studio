@@ -284,8 +284,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
 
   PlayerConfig config;
   config.hostWindow = host.Window();
-  config.width = static_cast<uint32_t>(std::max(1L, monitor.rect.right - monitor.rect.left));
-  config.height = static_cast<uint32_t>(std::max(1L, monitor.rect.bottom - monitor.rect.top));
+  config.width = static_cast<uint32_t>((std::max)(1L, monitor.rect.right - monitor.rect.left));
+  config.height = static_cast<uint32_t>((std::max)(1L, monitor.rect.bottom - monitor.rect.top));
   MediaPlayer player;
   player.Initialize(config, [&](const PlayerEvent& event) {
     if (event.type == focuslab::native::EventType::FirstFrame) {
