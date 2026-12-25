@@ -127,8 +127,11 @@ HRESULT MediaPlayer::MakeDevice() {
   if (FAILED(hr)) { Fail(hr, kStageDevice, "MFCreateDXGIDeviceManager"); return hr; }
   hr = dxgiManager_->ResetDevice(d3dDevice_.Get(), resetToken);
   if (FAILED(hr)) { Fail(hr, kStageDevice, "IMFDXGIDeviceManager::ResetDevice"); return hr; }
-  ComPtr<IDXGIAdapter1> adapter;
-  if (SUCCEEDED(dxgiDevice->GetAdapter(&adapter))) {
+  ComPtr<IDXGIAdapter> baseAdapter;
+  if (SUCCEEDED(dxgiDevice->GetAdapter(&baseAdapter))) {
+    ComPtr<IDXGIAdapter1> adapter;
+    baseAdapter.As(&adapter);
+    if (!adapter) return S_OK;
     DXGI_ADAPTER_DESC1 description{};
     if (SUCCEEDED(adapter->GetDesc1(&description))) {
       int length = WideCharToMultiByte(CP_UTF8, 0, description.Description, -1, nullptr, 0, nullptr, nullptr);
@@ -143,8 +146,10 @@ HRESULT MediaPlayer::MakeSwapChain() {
   ComPtr<IDXGIDevice> dxgiDevice;
   HRESULT hr = d3dDevice_.As(&dxgiDevice);
   if (FAILED(hr)) { Fail(hr, kStageSwapChain, "QueryInterface(IDXGIDevice)"); return hr; }
+  ComPtr<IDXGIAdapter> baseAdapter;
+  if (FAILED(hr = dxgiDevice->GetAdapter(&baseAdapter))) { Fail(hr, kStageSwapChain, "GetAdapter"); return hr; }
   ComPtr<IDXGIAdapter1> adapter;
-  if (FAILED(hr = dxgiDevice->GetAdapter(&adapter))) { Fail(hr, kStageSwapChain, "GetAdapter"); return hr; }
+  if (FAILED(hr = baseAdapter.As(&adapter))) { Fail(hr, kStageSwapChain, "QueryInterface(IDXGIAdapter1)"); return hr; }
   ComPtr<IDXGIFactory2> factory;
   if (FAILED(hr = adapter->GetParent(IID_PPV_ARGS(&factory)))) { Fail(hr, kStageSwapChain, "GetParent(IDXGIFactory2)"); return hr; }
   DXGI_SWAP_CHAIN_DESC1 desc{};
