@@ -8,6 +8,8 @@
 
 #include <string>
 #include <memory>
+#include <thread>
+#include <atomic>
 
 namespace focuslab::native {
 
@@ -39,6 +41,8 @@ class MediaHost final {
   std::unique_ptr<MediaPlayer> player_;
   std::wstring path_;
   bool paused_ = false;
+  std::atomic_bool ticking_{false};
+  std::thread ticker_;
 };
 
 }  // namespace focuslab::native

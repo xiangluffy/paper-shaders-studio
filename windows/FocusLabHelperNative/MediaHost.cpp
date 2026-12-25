@@ -13,10 +13,10 @@ bool MediaHost::Attach(const std::wstring& path,const Display& display,const std
  MonitorInfo monitor; monitor.device=std::wstring(display.id.begin(),display.id.end()); monitor.rect={display.left,display.top,display.right,display.bottom}; monitor.work=monitor.rect; monitor.dpi=static_cast<UINT>(display.scale*96.0); monitor.primary=display.isMain;
  desktop_=std::make_unique<DesktopHost>(); Diagnostics diagnostics; if(!desktop_->Create(monitor,SurfaceMode::DComp,diagnostics) && !desktop_->Create(monitor,SurfaceMode::Layered,diagnostics)){desktop_.reset();MFShutdown();return false;}
  PlayerConfig config; config.hostWindow=desktop_->Window(); config.width=static_cast<uint32_t>(display.width); config.height=static_cast<uint32_t>(display.height); config.surfaceTarget=SurfaceTarget::DComp;
- player_=std::make_unique<MediaPlayer>(); if(FAILED(player_->Initialize(config,[](const PlayerEvent&){})) || FAILED(player_->Open(path)) || FAILED(player_->Play())){Destroy();return false;} path_=path; paused_=false; return true;
+ player_=std::make_unique<MediaPlayer>(); if(FAILED(player_->Initialize(config,[](const PlayerEvent&){})) || FAILED(player_->Open(path)) || FAILED(player_->Play())){Destroy();return false;} ticking_.store(true); ticker_=std::thread([this]{while(ticking_.load()){if(player_&&!paused_)player_->Tick();Sleep(8);}}); path_=path; paused_=false; return true;
 }
-bool MediaHost::Pause(){return player_&&SUCCEEDED(player_->Pause());} bool MediaHost::Resume(){return player_&&SUCCEEDED(player_->Play());} bool MediaHost::Stop(){if(!player_)return false;Destroy();return true;} bool MediaHost::Reveal(){return Attached();}
-void MediaHost::Destroy(){if(player_){player_->Stop();player_->Shutdown();player_.reset();} desktop_.reset();path_.clear();paused_=false;MFShutdown();}
+bool MediaHost::Pause(){if(!player_||FAILED(player_->Pause()))return false;paused_=true;return true;} bool MediaHost::Resume(){if(!player_||FAILED(player_->Play()))return false;paused_=false;return true;} bool MediaHost::Stop(){if(!player_)return false;Destroy();return true;} bool MediaHost::Reveal(){return Attached();}
+void MediaHost::Destroy(){ticking_.store(false);if(ticker_.joinable())ticker_.join();if(player_){player_->Stop();player_->Shutdown();player_.reset();}desktop_.reset();path_.clear();paused_=false;MFShutdown();}
 bool MediaHost::ValidateMedia(const std::wstring& path,const std::string& resolution) const {
  if(path.empty()||!std::filesystem::is_regular_file(path))return false; auto size=std::filesystem::file_size(path); if(size<12||size>kLiveMaxBytes)return false;
  std::ifstream file(path,std::ios::binary); char h[12]{}; file.read(h,12); if(file.gcount()!=12||std::string(h+4,4)!="ftyp")return false;
