@@ -39,6 +39,7 @@ std::string StatusReason(int status) {
     case 426: return "Upgrade Required";
     default: return "Internal Server Error";
   }
+}
 void AddCorsHeaders(HttpResponse& response, const HttpRequest& request) {
   const auto origin = Header(request, "origin");
   if (origin.empty()) return;
@@ -49,7 +50,6 @@ void AddCorsHeaders(HttpResponse& response, const HttpRequest& request) {
   response.headers["Access-Control-Expose-Headers"] = "X-FocusLab-Protocol, X-FocusLab-Topology-Revision, X-FocusLab-Operation-Id";
   response.headers["Vary"] = "Origin, Access-Control-Request-Headers, Access-Control-Request-Method, Access-Control-Request-Private-Network";
   if (Header(request, "access-control-request-private-network") == "true") response.headers["Access-Control-Allow-Private-Network"] = "true";
-}
 }
 }  // namespace
 

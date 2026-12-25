@@ -1,5 +1,6 @@
 #include "MediaHost.h"
 #include <mfapi.h>
+#include "Protocol.h"
 #include <filesystem>
 #include <fstream>
 #pragma comment(lib, "mfplat.lib")
