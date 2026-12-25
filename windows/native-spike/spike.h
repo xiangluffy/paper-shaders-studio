@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <string>
 #include <vector>
+#include <functional>
 
 namespace focuslab::native {
 
@@ -75,7 +76,7 @@ std::wstring GetOsBuild();
 
 class DesktopHost final {
  public:
-  using RebuildCallback = void (*)();
+  using RebuildCallback = std::function<void()>;
   DesktopHost() = default;
   ~DesktopHost();
   DesktopHost(const DesktopHost&) = delete;
