@@ -327,7 +327,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     }
   });
   if (FAILED(playerInit)) {
-    SetError(diag, L"device", playerInit, "MediaPlayer.Initialize");
+    SetError(diag, L"device", playerInit, L"MediaPlayer.Initialize");
     diag.exitReason = L"error";
     WriteReport(options.reportJson, diag);
     host.Destroy(diag);
@@ -341,6 +341,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
   bool running = SUCCEEDED(hr);
   ULONGLONG lastRebindAttempt = 0;
   ULONGLONG unhealthySince = 0;
+  bool rebindPending = false;
   const DWORD mainThreadId = GetCurrentThreadId();
   std::atomic<bool> mainExited{false};
   std::thread watchdog;
@@ -381,14 +382,15 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
       TranslateMessage(&message); DispatchMessageW(&message);
     }
     const HRESULT tickHr = player.Tick();
-    if (FAILED(tickHr) && tickHr != S_FALSE && diag.error.hr == S_OK) SetError(diag, L"transfer", tickHr, "MediaPlayer.Tick");
+    if (FAILED(tickHr) && tickHr != S_FALSE && diag.error.hr == S_OK) SetError(diag, L"transfer", tickHr, L"MediaPlayer.Tick");
     const ULONGLONG now = GetTickCount64();
-    if ((g_rebindRequested || !host.IsMounted()) && now - lastRebindAttempt >= 250ULL) {
+    if ((g_rebindRequested || !host.IsMounted() || rebindPending) && now - lastRebindAttempt >= 250ULL) {
       g_rebindRequested = false;
       lastRebindAttempt = now;
       Diagnostics rebindDiagnostics;
       if (!host.Rebind(rebindDiagnostics)) {
         if (!unhealthySince) unhealthySince = now;
+        rebindPending = true;
         if (now - unhealthySince >= 5000ULL) {
           SetError(diag, L"desktop_watchdog", HRESULT_FROM_WIN32(ERROR_TIMEOUT), L"desktop host did not recover within 5 seconds");
           diag.exitReason = L"error"; running = false;
@@ -400,9 +402,10 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
         diag.progmanExStyle = rebindDiagnostics.progmanExStyle; diag.hierarchy = rebindDiagnostics.hierarchy;
         const HRESULT bindHr = player.BindSurface(host.Window(), options.surface == SurfaceMode::DComp ? SurfaceTarget::DComp : SurfaceTarget::Layered);
         if (FAILED(bindHr)) {
+          rebindPending = true;
           if (!unhealthySince) unhealthySince = now;
-          if (now - unhealthySince >= 5000ULL) { SetError(diag, L"desktop_watchdog", bindHr, "MediaPlayer.BindSurface did not recover"); diag.exitReason = L"error"; running = false; }
-        } else { unhealthySince = 0; ++diag.explorerRebuilds; }
+          if (now - unhealthySince >= 5000ULL) { SetError(diag, L"desktop_watchdog", bindHr, L"MediaPlayer.BindSurface did not recover"); diag.exitReason = L"error"; running = false; }
+        } else { unhealthySince = 0; rebindPending = false; ++diag.explorerRebuilds; }
       }
     }
     if (!options.stopFile.empty() && FileExists(options.stopFile)) { diag.exitReason = L"stop-file"; running = false; }
