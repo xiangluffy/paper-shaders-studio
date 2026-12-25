@@ -111,7 +111,7 @@ export function ExportPopover({
   useEffect(() => {
     if (!isOpen) return;
     const abort = new AbortController();
-    void fetch('/helper-downloads/manifest.json', { signal: abort.signal, cache: 'no-store' })
+    void fetch('/downloads/manifest.json', { signal: abort.signal, cache: 'no-store' })
       .then((r) => r.ok ? r.json() : Promise.reject(new Error('unavailable')))
       .then((v) => {
         const packages = v && typeof v.packages === 'object' ? v.packages : {};

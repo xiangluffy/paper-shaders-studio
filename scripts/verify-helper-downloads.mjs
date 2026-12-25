@@ -57,7 +57,7 @@ try {
   await until(`Boolean(document.querySelector('[data-testid="export-trigger"]'))`);
   await clickText('button', '壁纸与导出');
   await clickText('summary', '下载壁纸小助手（Mac / Windows）');
-  const manifest = await (await fetch(new URL('/helper-downloads/manifest.json', base))).json();
+  const manifest = await (await fetch(new URL('/downloads/manifest.json', base))).json();
   const rows = [];
   for (const [platform, label] of [['darwin', '下载 Mac'], ['win32', '下载 Windows']]) {
     const expected = manifest.packages[platform]; if (!expected) throw Error(`Missing real package: ${platform}`);

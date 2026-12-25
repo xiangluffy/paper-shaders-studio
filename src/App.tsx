@@ -1788,6 +1788,7 @@ export default function App() {
           the longer help copy out of the bottom dock's layout budget. */}
       <div
         data-shortcut-fab
+        data-testid="shortcut-fab"
         className={`group fixed bottom-24 left-4 z-40 transition-all duration-300 ${
           effectiveHudVisible || shortcutOpen
             ? 'translate-y-0 opacity-100'
@@ -1809,6 +1810,7 @@ export default function App() {
         </button>
         <div
           role="tooltip"
+          data-testid="shortcut-card"
           aria-hidden={!shortcutOpen}
           className={`pointer-events-none absolute bottom-[calc(100%+10px)] left-0 w-[206px] rounded-2xl border border-white/10 bg-[#0b1220]/95 p-3 text-[11px] text-slate-300 shadow-xl backdrop-blur-md transition-all duration-150 ${
             shortcutOpen

@@ -55,8 +55,8 @@ export const UNSUPPORTED_MAC_STATUS: MacWallpaperStatus = {
 };
 
 const LOCAL_HELPER_DOWNLOADS = {
-  darwin: '/helper-downloads/FocusLab-Wallpaper-Helper-macOS.zip',
-  win32: '/helper-downloads/FocusLab-Wallpaper-Helper-Windows-x64.zip',
+  darwin: '/downloads/FocusLab-Wallpaper-Helper-macOS.zip',
+  win32: '/downloads/FocusLab-Wallpaper-Helper-Windows-x64.zip',
 } as const;
 export const HELPER_RELEASE_DOWNLOADS = {
   darwin: 'https://github.com/xiangluffy/paper-shaders-studio/releases/latest/download/FocusLab-Wallpaper-Helper-macOS.zip',

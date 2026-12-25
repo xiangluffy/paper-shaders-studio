@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import crypto from 'node:crypto';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const out = path.join(root, 'public', 'helper-downloads');
+const out = path.join(root, 'public', 'downloads');
 const mac = process.env.FOCUSLAB_MAC_HELPER_ZIP ? path.resolve(process.env.FOCUSLAB_MAC_HELPER_ZIP) : path.join(root, 'release', 'FocusLab-Wallpaper-Helper-macOS.zip');
 const windows = process.env.FOCUSLAB_WINDOWS_HELPER_ZIP
   ? path.resolve(process.env.FOCUSLAB_WINDOWS_HELPER_ZIP)

@@ -123,7 +123,7 @@ test('UI hides macOS tab on non-macOS and formats display targets cleanly', () =
     { value: '1', label: 'MacBook Pro' },
     { value: '2', label: 'Studio Display' },
   ]);
-  assert.equal(getHelperDownloadUrl('darwin'), '/helper-downloads/FocusLab-Wallpaper-Helper-macOS.zip');
-  assert.equal(getHelperDownloadUrl('win32'), '/helper-downloads/FocusLab-Wallpaper-Helper-Windows-x64.zip');
+  assert.equal(getHelperDownloadUrl('darwin'), '/downloads/FocusLab-Wallpaper-Helper-macOS.zip');
+  assert.equal(getHelperDownloadUrl('win32'), '/downloads/FocusLab-Wallpaper-Helper-Windows-x64.zip');
   assert.equal(getHelperDownloadUrl('linux'), null);
 });
