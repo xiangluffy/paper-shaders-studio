@@ -130,6 +130,7 @@ HttpResponse HelperService::Handle(const HttpRequest& request) {
     const auto key = Header(request, "idempotency-key");
     if (const auto previous = wallpaper_.FindIdempotency(key)) {
       response.status = previous->state == "completed" ? 202 : 409;
+      response.reason = StatusReason(response.status);
       response.body = previous->state == "failed" ? EnvelopeError(id, previous->errorCode, previous->errorMessage, previous->errorCode == "busy", previous->id) : EnvelopeOk(id, JsonOperation(*previous), previous->id);
       AddOperationHeaders(response, *previous);
       response.headers["Content-Type"] = "application/json; charset=utf-8";
@@ -140,6 +141,7 @@ HttpResponse HelperService::Handle(const HttpRequest& request) {
     if (request.body.size() > (kind == std::string("live") ? kLiveMaxBytes : kPngMaxBytes)) return Error(413, "payload_too_large", "Media exceeds the size limit", false, id);
     const auto operation = wallpaper_.Apply(kind, request.body, ContentType(request), requestValue("target", "x-focuslab-target"), requestValue("resolution", "x-focuslab-resolution"), requestValue("presetTitle", "x-focuslab-title"), key);
     response.status = operation.state == "completed" ? 202 : 409;
+    response.reason = StatusReason(response.status);
     response.body = operation.state == "failed" ? EnvelopeError(id, operation.errorCode.empty() ? "helper_error" : operation.errorCode, operation.errorMessage, operation.errorCode == "busy", operation.id)
                                                  : EnvelopeOk(id, JsonOperation(operation), operation.id);
     AddOperationHeaders(response, operation);
@@ -149,6 +151,7 @@ HttpResponse HelperService::Handle(const HttpRequest& request) {
     const auto bodyTarget = JsonField(request.body, "target");
     const auto operation = wallpaper_.Control(action, bodyTarget.empty() ? requestValue("target", "x-focuslab-target") : bodyTarget, Header(request, "idempotency-key"));
     response.status = operation.state == "failed" ? 409 : 200;
+    response.reason = StatusReason(response.status);
     response.body = operation.state == "failed" ? EnvelopeError(id, operation.errorCode.empty() ? "invalid_state" : operation.errorCode, operation.errorMessage, false, operation.id)
                                                  : EnvelopeOk(id, JsonOperation(operation), operation.id);
     AddOperationHeaders(response, operation);
@@ -322,7 +325,14 @@ bool HttpServer::ReadRequest(uintptr_t value, HttpRequest& request) const {
 void HttpServer::Serve(uintptr_t value) {
   HttpRequest request; HttpResponse response;
   if (ReadRequest(value, request)) response = service_.Handle(request);
-  else { response.status = 400; response.reason = "Bad Request"; response.body = EnvelopeError(NewId(), "helper_error", "Malformed HTTP request", false); }
+  else {
+    response.status = 400; response.reason = "Bad Request";
+    response.headers["X-FocusLab-Protocol"] = kProtocol;
+    response.headers["Content-Type"] = "application/json; charset=utf-8";
+    response.headers["Cache-Control"] = "no-store";
+    response.headers["X-Content-Type-Options"] = "nosniff";
+    response.body = EnvelopeError(NewId(), "helper_error", "Malformed HTTP request", false);
+  }
   Send(value, response); closesocket(reinterpret_cast<SOCKET>(value));
 }
 
