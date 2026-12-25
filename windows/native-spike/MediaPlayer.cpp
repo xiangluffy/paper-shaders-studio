@@ -110,7 +110,7 @@ HRESULT MediaPlayer::MakeDevice() {
     if (SUCCEEDED(hr)) Notify(EventType::Error, S_FALSE, kStageDevice, "using-warp-fallback");
   }
   if (FAILED(hr)) { Fail(hr, kStageDevice, "D3D11CreateDevice"); return hr; }
-  ComPtr<ID3D11Multithread> multithread;
+  ComPtr<ID3D11MultithreadCompat> multithread;
   if (SUCCEEDED(d3dDevice_.As(&multithread))) multithread->SetMultithreadProtected(TRUE);
   ComPtr<IDXGIDevice> dxgiDevice;
   if (FAILED(hr = d3dDevice_.As(&dxgiDevice))) { Fail(hr, kStageDevice, "QueryInterface(IDXGIDevice)"); return hr; }

@@ -18,6 +18,14 @@
 #include <functional>
 #include <string>
 
+// Some Windows SDK revisions omit the d3d11.h declaration even though the
+// interface is present in the runtime. Keep a local ABI-compatible declaration
+// so the multithread protection request remains explicit and portable.
+struct __declspec(uuid("9B7E4E00-342C-4106-A19F-4F2704F689F0")) ID3D11MultithreadCompat : IUnknown {
+  virtual BOOL STDMETHODCALLTYPE GetMultithreadProtected() = 0;
+  virtual HRESULT STDMETHODCALLTYPE SetMultithreadProtected(BOOL) = 0;
+};
+
 namespace focuslab::native {
 
 enum class SurfaceTarget : uint8_t { DComp, Layered };
