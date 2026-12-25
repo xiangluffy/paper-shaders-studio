@@ -305,8 +305,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
   }
   if (!host.Create(monitor, options.surface, diag)) {
     if (diag.error.hr == S_OK) SetError(diag, L"host_mount", HRESULT_FROM_WIN32(GetLastError()));
-    diag.exitReason = L"host-create-failed"; WriteReport(options.reportJson, diag);
-    host.Destroy(diag); MFShutdown(); CoUninitialize(); return 5;
+    host.Destroy(diag); diag.exitReason = L"host-create-failed"; diag.exitRestored = true;
+    WriteReport(options.reportJson, diag); MFShutdown(); CoUninitialize(); return 5;
   }
 
   PlayerConfig config;
