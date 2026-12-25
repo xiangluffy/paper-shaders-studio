@@ -30,7 +30,6 @@ export type ExportPopoverTab = 'mac' | 'download';
 
 interface ExportPopoverProps {
   isOpen: boolean;
-  visible: boolean;
   activeEngine: EngineId;
   resolution: ExportResolution;
   cycleInfo: LoopCycleInfo;
@@ -68,7 +67,6 @@ const RESOLUTIONS: ExportResolution[] = ['1080p', '4k'];
 
 export function ExportPopover({
   isOpen,
-  visible,
   activeEngine,
   resolution,
   cycleInfo,
@@ -164,7 +162,6 @@ export function ExportPopover({
   const helperPlatformLabel = macosStatus.platform === 'win32' ? 'Windows' : 'Mac';
 
   const isBusy = isRecording || isCapturingPng || isApplyingMacStatic || isApplyingMacLive;
-  const showTrigger = visible || isOpen || isBusy;
   const percent = progress ? Math.min(100, Math.round(progress.ratio * 100)) : 0;
   const activeResLabel = resolution === '4k' ? '4K' : '1080p';
 
@@ -182,20 +179,14 @@ export function ExportPopover({
   const liveStateLabel = live?.paused ? '已暂停' : '运行中';
 
   return (
-    <div
-      className={`fixed top-5 right-5 z-40 flex flex-col items-end transition-all duration-300 ${
-        showTrigger
-          ? 'translate-y-0 opacity-100'
-          : '-translate-y-1.5 pointer-events-none opacity-0'
-      }`}
-    >
+    <div className="relative flex shrink-0 flex-col items-end">
       {/* Top-right pill trigger button */}
       <button
         type="button"
         onClick={onToggleOpen}
         aria-expanded={isOpen}
         data-testid="export-trigger"
-        className={`studio-glass flex cursor-pointer items-center gap-2 rounded-full px-4 py-2 text-[13px] font-medium transition-all duration-200 ${
+        className={`studio-glass flex h-[36px] shrink-0 cursor-pointer items-center gap-2 whitespace-nowrap rounded-full px-4 text-[13px] font-medium transition-all duration-200 ${
           isRecording || isApplyingMacLive
             ? 'border-[#60A5FA]/50 bg-[#1E3A8A]/65 text-white shadow-[0_4px_20px_rgba(59,130,246,0.4)]'
             : isOpen
@@ -246,14 +237,11 @@ export function ExportPopover({
         <div
           role="dialog"
           aria-label={macSupported ? '壁纸与导出面板' : '导出 16:9 壁纸素材'}
-          className="studio-glass-popover animate-[helperGuideIn_150ms_cubic-bezier(0.16,1,0.3,1)] mt-2.5 w-[316px] rounded-2xl p-4 text-slate-100"
+          className="studio-glass-popover absolute right-0 top-full mt-2.5 w-[316px] rounded-2xl p-4 text-slate-100 animate-[helperGuideIn_150ms_cubic-bezier(0.16,1,0.3,1)]"
         >
           <div className="mb-2 flex items-center justify-between gap-2">
             <span className="text-[12px] font-medium text-slate-200">壁纸与导出</span>
             <button type="button" onClick={onToggleOpen} disabled={isBusy} aria-label="关闭壁纸与导出面板" title="关闭 (Esc)" className="flex h-6 w-6 items-center justify-center rounded-full text-slate-400 transition hover:bg-white/[0.08] hover:text-white disabled:opacity-40"><X className="h-3.5 w-3.5" /></button>
-          </div>
-          <div className="mb-2 flex justify-end">
-            <button type="button" aria-label="关闭导出面板" onClick={onToggleOpen} className="rounded-full p-1 text-slate-400 hover:bg-white/10 hover:text-white">×</button>
           </div>
           {/* Top segmented mode switcher on macOS, or classic header on non-macOS */}
           {macSupported ? (

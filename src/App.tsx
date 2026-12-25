@@ -7,7 +7,7 @@ import { ParamInspector } from './components/ParamInspector';
 import { PresetDrawer, type DrawerFilterTab } from './components/PresetDrawer';
 import { TopBar } from './components/TopBar';
 import { WallpaperStage, type WallpaperStageHandle } from './components/WallpaperStage';
-import { ImagePlus } from 'lucide-react';
+import { ImagePlus, Monitor } from 'lucide-react';
 import {
   analyzeImageFile,
   applyImagePaletteWithCapability,
@@ -185,12 +185,22 @@ export default function App() {
 
   const isExportBusy =
     isRecording || isCapturingPng || isApplyingMacStatic || isApplyingMacLive;
-  const helperVersionStale = Boolean(macosStatus.version && macosStatus.version !== HELPER_VERSION);
+  const helperVersionStale = Boolean(macosStatus.version && (() => {
+    const current = macosStatus.version.split('.').map(Number);
+    const latest = HELPER_VERSION.split('.').map(Number);
+    for (let index = 0; index < 3; index += 1) {
+      if ((current[index] || 0) !== latest[index]) return (current[index] || 0) < latest[index];
+    }
+    return false;
+  })());
+  const helperConnected = macosStatus.availability === 'available' && macosStatus.paired;
+  const helperPlatformName = macosStatus.platform === 'win32' ? 'Windows' : 'macOS';
+  const helperStateName = ({ idle: '空闲', running: '动态播放中', paused: '已暂停', uploading: '正在上传', applying: '正在应用', stopping: '正在停止', error: '需要处理错误' } as Record<string, string>)[macosStatus.state || 'idle'] || '状态待确认';
 
   useEffect(() => {
     const closeOnOutsidePointer = (event: PointerEvent) => {
       const target = event.target;
-      if (target instanceof Element && target.closest('[role="dialog"]')) return;
+      if (target instanceof Element && target.closest('[role="dialog"], [data-helper-controls]')) return;
       if (helperGuideOpen) setHelperGuideOpen(false);
       if (imagePaletteOpen && !isDragOverImage) setImagePaletteOpen(false);
       if (drawerOpen) setDrawerOpen(false);
@@ -500,21 +510,6 @@ export default function App() {
     window.addEventListener('message', onLumenArrow);
     return () => window.removeEventListener('message', onLumenArrow);
   }, [handlePrev, handleNext]);
-
-  // All secondary surfaces share pointerdown dismissal; recording/upload keeps
-  // the export surface locked until its explicit cancel action.
-  useEffect(() => {
-    const onPointerDown = (event: PointerEvent) => {
-      if (isExportBusy || (event.target instanceof Element && event.target.closest('[role="dialog"]'))) return;
-      setDrawerOpen(false);
-      setParamOpen(false);
-      setImagePaletteOpen(false);
-      setExportOpen(false);
-      setHelperGuideOpen(false);
-    };
-    window.addEventListener('pointerdown', onPointerDown);
-    return () => window.removeEventListener('pointerdown', onPointerDown);
-  }, [isExportBusy]);
 
   // Palette & Color Count controls
   const handleRandomizeColors = useCallback(() => {
@@ -1520,33 +1515,27 @@ export default function App() {
         }}
       />
 
-      {detectHelperPlatform() !== 'unknown' && (
-        <div className="group fixed top-5 right-[340px] z-40 hidden sm:block">
-          <button type="button" onClick={() => { setHelperGuideOpen(true); setExportOpen(false); setDrawerOpen(false); setParamOpen(false); setImagePaletteOpen(false); }} className="studio-glass flex items-center gap-2 rounded-full px-3 py-2 text-xs font-medium text-slate-200 hover:bg-white/[0.08]">
-            <span className={`h-2 w-2 rounded-full ${helperVersionStale ? 'bg-orange-300' : macosStatus.availability === 'available' && macosStatus.paired ? 'bg-emerald-400' : 'bg-amber-300'}`} />
-            <span className="hidden lg:inline">{helperVersionStale ? '可更新' : macosStatus.availability === 'available' && macosStatus.paired ? '小助手在线' : '桌面小助手'}</span>
-          </button>
-          <div className="pointer-events-none absolute right-0 top-11 w-[272px] rounded-2xl border border-white/10 bg-[#0b1220]/95 p-3 text-[11px] text-slate-300 opacity-0 shadow-xl transition-opacity duration-150 group-hover:opacity-100">
-            {macosStatus.paired ? `版本 ${macosStatus.platform} · ${macosStatus.displays.length} 个屏幕 · ${macosStatus.state || 'idle'}` : '本机壁纸、逐屏控制与离线配对'}<br /><span className="text-slate-500">点击查看使用指引与下载</span>
+      <div data-testid="helper-controls" data-helper-controls className={`fixed top-5 right-5 z-40 flex flex-col items-end transition-all duration-300 ${effectiveHudVisible || helperGuideOpen ? 'translate-y-0 opacity-100' : '-translate-y-1.5 pointer-events-none opacity-0'}`}>
+        <div className="flex items-center gap-2">
+        {detectHelperPlatform() !== 'unknown' && (
+          <div className="group relative">
+            <button type="button" data-testid="helper-trigger" aria-label="桌面小助手" aria-expanded={helperGuideOpen} disabled={isExportBusy} onClick={() => { setHelperGuideOpen(true); setExportOpen(false); setDrawerOpen(false); setParamOpen(false); setImagePaletteOpen(false); }} className="studio-glass flex h-[36px] shrink-0 items-center gap-2 rounded-full px-3 text-[13px] font-medium text-slate-200 hover:bg-white/[0.08] disabled:opacity-40">
+              <span className={`h-2 w-2 rounded-full ${helperVersionStale ? 'bg-orange-300' : helperConnected ? 'bg-emerald-400' : 'bg-amber-300'}`} />
+              <Monitor aria-hidden="true" className="h-3.5 w-3.5 min-[1100px]:hidden" />
+              <span data-testid="helper-trigger-label" className="hidden whitespace-nowrap min-[1100px]:inline">{helperVersionStale ? '可更新' : helperConnected ? '小助手在线' : '桌面小助手'}</span>
+            </button>
+            {!exportOpen && !helperGuideOpen && <div data-testid="helper-hover-card" className="pointer-events-none absolute right-0 top-[calc(100%+10px)] w-[272px] rounded-2xl border border-white/10 bg-[#0b1220]/95 p-3 text-[11px] text-slate-300 opacity-0 shadow-xl transition-opacity delay-[120ms] duration-150 group-hover:opacity-100">
+              <div className="font-medium text-slate-100">FocusLab 桌面小助手</div>
+              <div className={`mt-1 ${helperConnected && !helperVersionStale ? 'text-emerald-200' : 'text-amber-200'}`}>{helperConnected ? helperVersionStale ? `可更新至 v${HELPER_VERSION}` : `● v${macosStatus.version || '版本待确认'}` : '● 未连接'}</div>
+              {helperConnected ? <div className="mt-1 text-slate-300">{helperPlatformName} · {macosStatus.displays.length} 个屏幕 · {helperStateName}</div> : <ul className="mt-1 space-y-0.5 text-slate-400"><li>Web + 轻量桌面助手，免装重客户端</li><li>1080p / 4K 一键设静/动态桌面</li><li>132 套壁纸调参、传图取色与收藏</li></ul>}
+              <div className="mt-2 text-slate-500">{helperConnected ? '点击查看版本信息与使用指引 →' : '点击查看使用指引与下载 →'}</div>
+            </div>}
           </div>
-        </div>
-      )}
-
-      <HelperGuideModal
-        open={helperGuideOpen}
-        platform={detectHelperPlatform() === 'win32' ? 'win32' : 'darwin'}
-        status={macosStatus}
-        onClose={() => setHelperGuideOpen(false)}
-        onConnect={() => { setHelperGuideOpen(false); setExportOpen(true); void handlePairHelper(); }}
-        onRefresh={() => void refreshMacosStatus()}
-        onDownload={() => { const url = getHelperDownloadUrl(detectHelperPlatform()); if (url) window.location.assign(url); }}
-        onOpenSettings={() => { setHelperGuideOpen(false); setExportOpen(true); }}
-      />
+        )}
 
       {/* Top-right: Minimal macOS wallpaper apply & 16:9 full-loop MP4/PNG export popover */}
       <ExportPopover
         isOpen={exportOpen}
-        visible={effectiveHudVisible}
         activeEngine={preset.engine}
         resolution={resolution}
         cycleInfo={cycleInfo}
@@ -1566,6 +1555,7 @@ export default function App() {
           setExportOpen((v) => {
             const next = !v;
             if (next) {
+              setHelperGuideOpen(false);
               setDrawerOpen(false);
               setParamOpen(false);
               setImagePaletteOpen(false);
@@ -1592,6 +1582,20 @@ export default function App() {
         onWakeHelper={wakeHelper}
         onRefreshHelper={() => void refreshMacosStatus()}
         onOpenLumenNativeExport={handleOpenLumenNativeExport}
+      />
+        </div>
+      </div>
+
+      <HelperGuideModal
+        key={helperGuideOpen ? 'guide-open' : 'guide-closed'}
+        open={helperGuideOpen}
+        platform={detectHelperPlatform() === 'win32' ? 'win32' : 'darwin'}
+        status={macosStatus}
+        onClose={() => setHelperGuideOpen(false)}
+        onConnect={() => { setHelperGuideOpen(false); setExportOpen(true); void handlePairHelper(); }}
+        onRefresh={() => void refreshMacosStatus()}
+        onDownload={(platform) => { const url = getHelperDownloadUrl(platform); if (url) window.location.assign(url); }}
+        onOpenSettings={() => { setHelperGuideOpen(false); setExportOpen(true); }}
       />
 
       {/* Real upstream open-source parameter inspector (320px frosted panel) */}
