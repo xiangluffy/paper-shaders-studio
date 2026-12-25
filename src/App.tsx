@@ -1801,7 +1801,17 @@ export default function App() {
           aria-label="查看快捷键"
           aria-expanded={shortcutOpen}
           onClick={() => {
-            setShortcutOpen((open) => !open);
+            setShortcutOpen((open) => {
+              const next = !open;
+              if (next) {
+                setHelperGuideOpen(false);
+                setExportOpen(false);
+                setDrawerOpen(false);
+                setParamOpen(false);
+                setImagePaletteOpen(false);
+              }
+              return next;
+            });
             wakeHud();
           }}
           className="studio-glass flex h-9 w-9 items-center justify-center rounded-full border border-white/10 text-sm font-semibold text-slate-200 shadow-lg transition hover:bg-white/[0.1] hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#60A5FA]/70"
