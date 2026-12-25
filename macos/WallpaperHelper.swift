@@ -73,11 +73,27 @@ final class PairingStore {
         [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: "cv.focuslab.helper.pairing.v1",
          kSecAttrAccount as String: origin, kSecAttrSynchronizable as String: false]
     }
+    private func copyMatching(_ query: [String: Any], timeout: TimeInterval = 0.75) -> (OSStatus, CFTypeRef?) {
+        let semaphore = DispatchSemaphore(value: 0)
+        var status: OSStatus = errSecInteractionNotAllowed
+        var result: CFTypeRef?
+        DispatchQueue.global(qos: .utility).async {
+            status = SecItemCopyMatching(query as CFDictionary, &result)
+            semaphore.signal()
+        }
+        guard semaphore.wait(timeout: .now() + timeout) == .success else {
+            lastReadError = errSecInteractionNotAllowed
+            return (errSecInteractionNotAllowed, nil)
+        }
+        return (status, result)
+    }
     func token(for origin: String) -> String? {
         if let tokens = testTokens { return tokens[origin] }
         var q = query(origin); q[kSecReturnData as String] = true; q[kSecMatchLimit as String] = kSecMatchLimitOne
-        var result: CFTypeRef?
-        let status = SecItemCopyMatching(q as CFDictionary, &result)
+        // Health/status run on the main AppKit queue. Never allow a Keychain ACL
+        // prompt to block that queue; report the OSStatus and let the browser re-pair.
+        q[kSecUseAuthenticationUI as String] = kSecUseAuthenticationUIFail
+        let (status, result) = copyMatching(q)
         lastReadError = status == errSecSuccess || status == errSecItemNotFound ? nil : status
         guard status == errSecSuccess, let data = result as? Data else { return nil }
         return String(data: data, encoding: .utf8)
@@ -89,8 +105,8 @@ final class PairingStore {
             kSecReturnAttributes as String: true, kSecReturnData as String: true,
             kSecMatchLimit as String: kSecMatchLimitAll]
         q[kSecUseAuthenticationUI as String] = kSecUseAuthenticationUIFail
-        var result: CFTypeRef?
-        guard SecItemCopyMatching(q as CFDictionary, &result) == errSecSuccess,
+        let (status, result) = copyMatching(q)
+        guard status == errSecSuccess,
               let entries = result as? [[String: Any]] else { return nil }
         for item in entries {
             if let data = item[kSecValueData as String] as? Data, let token = String(data: data, encoding: .utf8),

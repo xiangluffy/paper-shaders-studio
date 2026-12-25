@@ -18,9 +18,8 @@ App: `release/FocusLab 壁纸小助手.app`. ZIP: `release/FocusLab-Wallpaper-He
 
 | Object | Bytes | SHA-256 |
 | --- | ---: | --- |
-| Final ZIP | 396111 | `0115ffdcbaeb1be6ae68970225e85b9a61b68e559bc0777805463a81cc0e7fa2` |
-| Universal Mach-O inside app | 1098944 | `b044549bb762bf90c10594bacf688c5bed5fee6fd3242ca885c92cd529ba2503` |
-| App directory sum of file bytes | 1103022 | directory; no single-file SHA |
+| Final ZIP after Keychain nonblocking fix | 397585 | `87ecf45343894461f335855c71318152092d79d38f6a68406428529275fbd353` |
+| `release/FocusLab 壁纸小助手.app/Contents/MacOS/FocusLabHelper` | 1,099,776 | `84191727bd1f2b590536cf05f105c26259a795818a7a24d47597b99dc018593d` |
 
 `codesign --verify --strict --all-architectures` passed. Actual signature: **ad-hoc**, TeamIdentifier **not set**, not Developer ID signed and not notarized. Bundle includes `focuslab-helper` URL type, media import types, executable, resources and INSTALL. Mach-O string scan found zero personal absolute paths.
 
@@ -91,10 +90,21 @@ No main merge, Release/pre-release, deployment, pack:share run, Obsidian write o
 
 ## Final browser downloads and review closure
 
-Independent Chrome159 headless,1920×1080/DPR1, used actual mouse input on the preview download buttons and saved both real archives. Mac396111 bytes/SHA0115ffdcbaeb1be6ae68970225e85b9a61b68e559bc0777805463a81cc0e7fa2; Windows83938733 bytes/SHAddb3b2313e9fe48f048236a743425768e009b40900261c7187ac5647974877c2. Both matched the served manifest; full result in helper-download-browser.json. This proves browser download, not Mac desktop playback or Windows native runtime. Repeat with node scripts/verify-helper-downloads.mjs against the running static preview.
+Independent Chrome159 headless, 1920×1080/DPR1, used actual mouse input on the preview download buttons and saved both real archives before the final Mac Keychain fix. That run downloaded the then-current Mac candidate (396111 bytes, SHA `0115ffdcbaeb1be6ae68970225e85b9a61b68e559bc0777805463a81cc0e7fa2`) and the unchanged Windows package (83938733 bytes, SHA `ddb3b2313e9fe48f048236a743425768e009b40900261c7187ac5647974877c2`). The final Mac ZIP after the fix is the 397585-byte artifact listed above; its local `unzip -t`, codesign verification, and manifest/hash checks passed, but a post-fix browser click remains pending the next GUI window. This proves browser download for the earlier candidate, not Mac desktop playback or Windows native runtime. Repeat with `node scripts/verify-helper-downloads.mjs` against the running static preview after the final package is served.
 
 The independent source rereview closed R01–R20, including final R14 increment at6a8fa5b. Its source review does not replace the pending Mac dynamic/menu/restore window or Ace system tests.
 
 ## Mac window 2: actual result
 
-2026-12-25 approximately 13:30–13:38 Asia/Shanghai. The owner explicitly reopened the GUI window. I reread `desktop-window2-before.json` and `status-window2-before.json` before any action. Chrome loaded the local preview; the final app was launched from Finder and eventually listened on127.0.0.1:47321 (PID8057), but repeated browser health requests timed out with zero response bytes. The preview showed `helper_timeout`/“未检测到本机小助手”; no pairing, static write, dynamic operation, pause/resume/stop, menu revoke, re-pair or wake action was attempted after this failure. A direct read-only curl reproduced the same 3-second timeout. The exact helper PID was terminated and the preview/Finder test windows were closed. A fresh desktop snapshot then matched the saved window2-before JSON exactly: one display, URL match=true, optionsMatch=true, exact=true. Therefore every dynamic/menu item in window2 is **unmeasured due helper HTTP timeout**, and no desktop write occurred in this window.
+2026-12-25 approximately 13:30–13:38 Asia/Shanghai. The owner explicitly reopened the GUI window. I reread `desktop-window2-before.json` and `status-window2-before.json` before any action. Chrome loaded the local preview; the final app was launched from Finder and eventually listened on 127.0.0.1:47321 (PID8057), but repeated browser health requests timed out with zero response bytes. A `sample` stack captured the main thread blocked in `PairingStore.token(for:) → SecItemCopyMatching` while `HTTPConnection.consumeBody` synchronously waited on `finish(/health)`. The preview showed `helper_timeout`/“未检测到本机小助手”; no pairing, static write, dynamic operation, pause/resume/stop, menu revoke, re-pair or wake action was attempted after this failure. A direct read-only curl reproduced the same 3-second timeout. The exact helper PID was terminated and the preview/Finder test windows were closed. A fresh desktop snapshot then matched the saved window2-before JSON exactly: one display, URL match=true, optionsMatch=true, exact=true. Therefore every dynamic/menu item in window2 is **unmeasured due helper Keychain blocking**, and no desktop write occurred in this window.
+
+### Keychain blocking fix and reproducible health check
+
+`PairingStore.copyMatching` now performs Keychain reads on a utility queue with a 750 ms timeout; `token(for:)` and `origin(for:)` use it with `kSecUseAuthenticationUIFail`. On this Mac, the same compiled source and no-desktop `--serve --no-restore` diagnostic now returns immediately:
+
+```text
+HTTP/1.1 503 Error
+{"error":{"code":"helper_error","message":"Keychain access failed (OSStatus -25308). ...","retryable":true},"ok":false}
+```
+
+This is a diagnosable Keychain/ACL state rather than a hung listener. Swift compile and `--self-test` pass, the app is re-signed ad-hoc, and the replacement ZIP is the SHA/size listed above. A fresh GUI window is required before claiming pairing or desktop playback; the prior window remains a recorded failure with exact restoration.
