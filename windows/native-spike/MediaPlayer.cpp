@@ -276,7 +276,7 @@ HRESULT STDMETHODCALLTYPE MediaPlayer::EventNotify(DWORD event, DWORD_PTR param1
       if (playRequested_) { const HRESULT playHr = engine_->Play(); if (SUCCEEDED(playHr)) playing_ = true; }
       Notify(EventType::CanPlay); break;
     case MF_MEDIA_ENGINE_EVENT_LOADEDMETADATA:
-      engineEx_->GetNativeVideoSize(&videoWidth_, &videoHeight_); duration_ = engine_->GetDuration(); Notify(EventType::LoadedMetadata); break;
+      { DWORD width = 0, height = 0; engineEx_->GetNativeVideoSize(&width, &height); videoWidth_ = width; videoHeight_ = height; duration_ = engine_->GetDuration(); Notify(EventType::LoadedMetadata); break; }
     case MF_MEDIA_ENGINE_EVENT_PLAY: playing_ = true; Notify(EventType::Playing); break;
     case MF_MEDIA_ENGINE_EVENT_PAUSE: playing_ = false; Notify(EventType::Paused); break;
     case MF_MEDIA_ENGINE_EVENT_ENDED: playing_ = false; Notify(EventType::Ended); break;
