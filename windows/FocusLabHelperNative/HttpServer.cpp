@@ -51,6 +51,10 @@ void AddCorsHeaders(HttpResponse& response, const HttpRequest& request) {
   response.headers["Vary"] = "Origin, Access-Control-Request-Headers, Access-Control-Request-Method, Access-Control-Request-Private-Network";
   if (Header(request, "access-control-request-private-network") == "true") response.headers["Access-Control-Allow-Private-Network"] = "true";
 }
+void AddOperationHeaders(HttpResponse& response, const Operation& operation) {
+  if (!operation.id.empty()) response.headers["X-FocusLab-Operation-Id"] = operation.id;
+  if (!operation.topologyRevision.empty()) response.headers["X-FocusLab-Topology-Revision"] = operation.topologyRevision;
+}
 }  // namespace
 
 HttpResponse HelperService::Handle(const HttpRequest& request) {
@@ -82,6 +86,11 @@ HttpResponse HelperService::Handle(const HttpRequest& request) {
     response.headers["Vary"] = "Origin, Access-Control-Request-Headers, Access-Control-Request-Method, Access-Control-Request-Private-Network";
     if (Header(request, "access-control-request-private-network") == "true") response.headers["Access-Control-Allow-Private-Network"] = "true";
   }
+
+  const auto requestValue = [&](const char* queryKey, const char* headerKey) {
+    const auto queryValue = Query(request.target, queryKey);
+    return queryValue.empty() ? Header(request, headerKey) : queryValue;
+  };
 
   const auto path = Path(request.target);
   if (request.method == "GET" && path == "/health") {
@@ -122,32 +131,44 @@ HttpResponse HelperService::Handle(const HttpRequest& request) {
     if (const auto previous = wallpaper_.FindIdempotency(key)) {
       response.status = previous->state == "completed" ? 202 : 409;
       response.body = previous->state == "failed" ? EnvelopeError(id, previous->errorCode, previous->errorMessage, previous->errorCode == "busy", previous->id) : EnvelopeOk(id, JsonOperation(*previous), previous->id);
+      AddOperationHeaders(response, *previous);
+      response.headers["Content-Type"] = "application/json; charset=utf-8";
+      response.headers["Cache-Control"] = "no-store";
+      response.headers["X-Content-Type-Options"] = "nosniff";
       return response;
     }
     if (request.body.size() > (kind == std::string("live") ? kLiveMaxBytes : kPngMaxBytes)) return Error(413, "payload_too_large", "Media exceeds the size limit", false, id);
-    const auto operation = wallpaper_.Apply(kind, request.body, ContentType(request), Query(request.target, "target"), Query(request.target, "resolution"), Query(request.target, "presetTitle"), key);
+    const auto operation = wallpaper_.Apply(kind, request.body, ContentType(request), requestValue("target", "x-focuslab-target"), requestValue("resolution", "x-focuslab-resolution"), requestValue("presetTitle", "x-focuslab-title"), key);
     response.status = operation.state == "completed" ? 202 : 409;
     response.body = operation.state == "failed" ? EnvelopeError(id, operation.errorCode.empty() ? "helper_error" : operation.errorCode, operation.errorMessage, operation.errorCode == "busy", operation.id)
                                                  : EnvelopeOk(id, JsonOperation(operation), operation.id);
+    AddOperationHeaders(response, operation);
   } else if (request.method == "POST" && path == "/wallpaper/control") {
     if (!Authorize(request, response)) return response;
-    const auto operation = wallpaper_.Control(JsonField(request.body, "action"), JsonField(request.body, "target").empty() ? Query(request.target, "target") : JsonField(request.body, "target"), Header(request, "idempotency-key"));
+    const auto action = JsonField(request.body, "action").empty() ? requestValue("action", "x-focuslab-action") : JsonField(request.body, "action");
+    const auto bodyTarget = JsonField(request.body, "target");
+    const auto operation = wallpaper_.Control(action, bodyTarget.empty() ? requestValue("target", "x-focuslab-target") : bodyTarget, Header(request, "idempotency-key"));
     response.status = operation.state == "failed" ? 409 : 200;
     response.body = operation.state == "failed" ? EnvelopeError(id, operation.errorCode.empty() ? "invalid_state" : operation.errorCode, operation.errorMessage, false, operation.id)
                                                  : EnvelopeOk(id, JsonOperation(operation), operation.id);
+    AddOperationHeaders(response, operation);
   } else if (request.method == "GET" && path.rfind("/operations/", 0) == 0) {
     if (!Authorize(request, response)) return response;
     const auto operation = wallpaper_.GetOperation(PercentDecode(path.substr(12)));
     if (!operation) return Error(404, "helper_error", "Operation not found", false, id);
     response.body = EnvelopeOk(id, JsonOperation(*operation), operation->id);
+    AddOperationHeaders(response, *operation);
   } else if (request.method == "POST" && path.rfind("/operations/", 0) == 0 && path.ends_with("/cancel")) {
     if (!Authorize(request, response)) return response;
     const auto operation = wallpaper_.Cancel(PercentDecode(path.substr(12, path.size() - 19)));
     response.body = EnvelopeOk(id, JsonOperation(operation), operation.id);
+    AddOperationHeaders(response, operation);
   } else {
     return Error(404, "helper_error", "Unknown endpoint", false, id);
   }
   response.headers["Content-Type"] = "application/json; charset=utf-8";
+  response.headers["Cache-Control"] = "no-store";
+  response.headers["X-Content-Type-Options"] = "nosniff";
   return response;
 }
 
@@ -170,6 +191,9 @@ HttpResponse HelperService::Error(int status, const std::string& code, const std
   response.reason = StatusReason(status);
   response.headers["X-FocusLab-Protocol"] = kProtocol;
   response.headers["Content-Type"] = "application/json; charset=utf-8";
+  response.headers["Cache-Control"] = "no-store";
+  response.headers["X-Content-Type-Options"] = "nosniff";
+  if (!operationId.empty()) response.headers["X-FocusLab-Operation-Id"] = operationId;
   response.body = EnvelopeError(requestId, code, message, retryable, operationId);
   return response;
 }
@@ -200,8 +224,9 @@ std::string HelperService::JsonField(const std::string& body, const std::string&
   const auto at = body.find(marker);
   if (at == std::string::npos) return {};
   const auto colon = body.find(':', at + marker.size());
+  if (colon == std::string::npos) return {};
   const auto quote = body.find('"', colon + 1);
-  if (colon == std::string::npos || quote == std::string::npos) return {};
+  if (quote == std::string::npos) return {};
   const auto end = body.find('"', quote + 1);
   return end == std::string::npos ? std::string{} : body.substr(quote + 1, end - quote - 1);
 }
@@ -215,11 +240,19 @@ std::string HelperService::ContentType(const HttpRequest& request) {
 std::string HelperService::PercentDecode(std::string value) {
   for (size_t i = 0; i + 2 < value.size(); ++i) {
     if (value[i] == '%') {
-      unsigned int number = 0;
-      std::stringstream stream; stream << std::hex << value.substr(i + 1, 2); stream >> number;
-      value.replace(i, 3, 1, static_cast<char>(number));
+      const auto hex = [](char character) -> int {
+        if (character >= '0' && character <= '9') return character - '0';
+        if (character >= 'a' && character <= 'f') return character - 'a' + 10;
+        if (character >= 'A' && character <= 'F') return character - 'A' + 10;
+        return -1;
+      };
+      const int high = hex(value[i + 1]), low = hex(value[i + 2]);
+      if (high >= 0 && low >= 0) { value.replace(i, 3, 1, static_cast<char>((high << 4) | low)); }
+    } else if (value[i] == '+') {
+      value[i] = ' ';
     }
   }
+  if (!value.empty() && value.back() == '+') value.back() = ' ';
   return value;
 }
 
@@ -231,6 +264,8 @@ bool HttpServer::Start() {
   if (WSAStartup(MAKEWORD(2, 2), &data) != 0) return false;
   SOCKET socket = ::socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
   if (socket == INVALID_SOCKET) { WSACleanup(); return false; }
+  BOOL exclusive = TRUE;
+  ::setsockopt(socket, SOL_SOCKET, SO_EXCLUSIVEADDRUSE, reinterpret_cast<const char*>(&exclusive), sizeof(exclusive));
   sockaddr_in address{}; address.sin_family = AF_INET; address.sin_port = htons(port_); inet_pton(AF_INET, kHost, &address.sin_addr);
   if (::bind(socket, reinterpret_cast<sockaddr*>(&address), sizeof(address)) == SOCKET_ERROR || ::listen(socket, SOMAXCONN) == SOCKET_ERROR) {
     closesocket(socket); WSACleanup(); return false;
