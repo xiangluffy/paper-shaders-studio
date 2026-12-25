@@ -19,7 +19,7 @@ constexpr UINT kTrayMessage = WM_APP + 1;
 enum : UINT { kMenuPause = 1001, kMenuResume, kMenuStop, kMenuRevoke, kMenuOpen, kMenuQuit };
 
 void PrintUsage() {
-  std::cout << "FocusLabHelperNative.exe [--self-test] [--status-fixture] [--revoke] [--port 47321] [--data-dir path]\n";
+  std::cout << "FocusLabHelperNative.exe [--self-test] [--status-fixture] [--revoke] [--register-wake] [--unregister-wake] [--port 47321] [--data-dir path]\n";
 }
 std::wstring Lower(std::wstring value) {
   for (auto& character : value) character = static_cast<wchar_t>(towlower(character));
@@ -138,7 +138,7 @@ struct TrayState {
 
 int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
   int argc = 0; wchar_t** argv = CommandLineToArgvW(GetCommandLineW(), &argc); if (!argv) return 2;
-  bool selfTest = false, statusFixture = false, revoke = false, unregisterWake = false; uint16_t port = focuslab::native::kPort;
+  bool selfTest = false, statusFixture = false, revoke = false, registerWake = false, unregisterWake = false; uint16_t port = focuslab::native::kPort;
   std::wstring dataDirectory, launchUri;
   for (int index = 1; index < argc; ++index) {
     const std::wstring argument = argv[index];
@@ -146,6 +146,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
     else if (argument == L"--status-fixture") statusFixture = true;
     else if (argument == L"--revoke") revoke = true;
     else if (argument == L"--revoke-pairing") revoke = true;
+    else if (argument == L"--register-wake") registerWake = true;
     else if (argument == L"--unregister-wake") unregisterWake = true;
     else if (argument == L"--help" || argument == L"-h") { PrintUsage(); LocalFree(argv); return 0; }
     else if (argument == L"--port" && index + 1 < argc) {
@@ -155,6 +156,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
     else { std::cerr << "Unknown argument\n"; PrintUsage(); LocalFree(argv); return 2; }
   }
   LocalFree(argv); if (selfTest) return focuslab::native::RunSelfTest();
+  if (registerWake) { RegisterUriScheme(); return 0; }
   if (unregisterWake) { UnregisterUriScheme(); return 0; }
   if (!launchUri.empty() && !IsWakeUri(launchUri)) return 0;
   RegisterUriScheme();

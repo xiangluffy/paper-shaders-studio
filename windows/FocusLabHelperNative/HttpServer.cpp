@@ -133,6 +133,7 @@ HttpResponse HelperService::Handle(const HttpRequest& request) {
       response.reason = StatusReason(response.status);
       response.body = previous->state == "failed" ? EnvelopeError(id, previous->errorCode, previous->errorMessage, previous->errorCode == "busy", previous->id) : EnvelopeOk(id, JsonOperation(*previous), previous->id);
       AddOperationHeaders(response, *previous);
+      if (previous->topologyRevision.empty()) response.headers["X-FocusLab-Topology-Revision"] = wallpaper_.TopologyRevision();
       response.headers["Content-Type"] = "application/json; charset=utf-8";
       response.headers["Cache-Control"] = "no-store";
       response.headers["X-Content-Type-Options"] = "nosniff";
@@ -145,6 +146,7 @@ HttpResponse HelperService::Handle(const HttpRequest& request) {
     response.body = operation.state == "failed" ? EnvelopeError(id, operation.errorCode.empty() ? "helper_error" : operation.errorCode, operation.errorMessage, operation.errorCode == "busy", operation.id)
                                                  : EnvelopeOk(id, JsonOperation(operation), operation.id);
     AddOperationHeaders(response, operation);
+    if (operation.topologyRevision.empty()) response.headers["X-FocusLab-Topology-Revision"] = wallpaper_.TopologyRevision();
   } else if (request.method == "POST" && path == "/wallpaper/control") {
     if (!Authorize(request, response)) return response;
     const auto action = JsonField(request.body, "action").empty() ? requestValue("action", "x-focuslab-action") : JsonField(request.body, "action");
@@ -155,17 +157,20 @@ HttpResponse HelperService::Handle(const HttpRequest& request) {
     response.body = operation.state == "failed" ? EnvelopeError(id, operation.errorCode.empty() ? "invalid_state" : operation.errorCode, operation.errorMessage, false, operation.id)
                                                  : EnvelopeOk(id, JsonOperation(operation), operation.id);
     AddOperationHeaders(response, operation);
+    if (operation.topologyRevision.empty()) response.headers["X-FocusLab-Topology-Revision"] = wallpaper_.TopologyRevision();
   } else if (request.method == "GET" && path.rfind("/operations/", 0) == 0) {
     if (!Authorize(request, response)) return response;
     const auto operation = wallpaper_.GetOperation(PercentDecode(path.substr(12)));
     if (!operation) return Error(404, "helper_error", "Operation not found", false, id);
     response.body = EnvelopeOk(id, JsonOperation(*operation), operation->id);
     AddOperationHeaders(response, *operation);
+    if (operation->topologyRevision.empty()) response.headers["X-FocusLab-Topology-Revision"] = wallpaper_.TopologyRevision();
   } else if (request.method == "POST" && path.rfind("/operations/", 0) == 0 && path.ends_with("/cancel")) {
     if (!Authorize(request, response)) return response;
     const auto operation = wallpaper_.Cancel(PercentDecode(path.substr(12, path.size() - 19)));
     response.body = EnvelopeOk(id, JsonOperation(operation), operation.id);
     AddOperationHeaders(response, operation);
+    if (operation.topologyRevision.empty()) response.headers["X-FocusLab-Topology-Revision"] = wallpaper_.TopologyRevision();
   } else {
     return Error(404, "helper_error", "Unknown endpoint", false, id);
   }
