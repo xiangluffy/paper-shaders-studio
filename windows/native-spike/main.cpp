@@ -362,8 +362,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
           if (PostThreadMessageW(mainThreadId, WM_QUIT, 0, 0)) { quitPosted = true; quitAt = now; }
         } else if (quitPosted && now - quitAt > 2000ULL && !mainExited.load(std::memory_order_acquire)) {
           Diagnostics forced;
-          forced.osBuild = GetOsBuild();
-          forced.surfaceMode = SurfaceModeName(options.surface);
+          forced.osBuild = focuslab::native::GetOsBuild();
+          forced.surfaceMode = focuslab::native::SurfaceModeName(options.surface);
           forced.exitReason = L"watchdog_timeout";
           forced.error.stage = L"watchdog";
           forced.error.hr = HRESULT_FROM_WIN32(ERROR_TIMEOUT);
