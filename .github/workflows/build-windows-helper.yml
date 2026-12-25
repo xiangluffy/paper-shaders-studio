@@ -38,7 +38,7 @@ jobs:
             windows/FocusLabHelperNative/HttpServer.cpp windows/FocusLabHelperNative/SelfTest.cpp `
             build/native-helper/FocusLabHelperNative.res `
             /Fe:build/native-helper/FocusLabHelper.exe `
-            /link /SUBSYSTEM:WINDOWS /ENTRY:wmainCRTStartup /OUT:build/native-helper/FocusLabHelper.exe `
+            /link /SUBSYSTEM:WINDOWS /ENTRY:wWinMainCRTStartup /OUT:build/native-helper/FocusLabHelper.exe `
             user32.lib gdi32.lib shell32.lib ole32.lib oleaut32.lib advapi32.lib crypt32.lib bcrypt.lib `
             ws2_32.lib shlwapi.lib propsys.lib mfplat.lib mfreadwrite.lib mfuuid.lib
       - name: Verify system-only dependencies

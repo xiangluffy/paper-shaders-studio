@@ -2,6 +2,7 @@
 #include "SelfTest.h"
 
 #include <windows.h>
+#include <shellapi.h>
 #include <objbase.h>
 
 #include <iostream>
@@ -15,7 +16,10 @@ void PrintUsage() {
 }
 }
 
-int wmain(int argc, wchar_t** argv) {
+int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
+  int argc = 0;
+  wchar_t** argv = CommandLineToArgvW(GetCommandLineW(), &argc);
+  if (!argv) return 2;
   bool selfTest = false, statusFixture = false, revoke = false;
   uint16_t port = focuslab::native::kPort;
   std::wstring dataDirectory;
@@ -24,12 +28,13 @@ int wmain(int argc, wchar_t** argv) {
     if (argument == L"--self-test") selfTest = true;
     else if (argument == L"--status-fixture") statusFixture = true;
     else if (argument == L"--revoke") revoke = true;
-    else if (argument == L"--help" || argument == L"-h") { PrintUsage(); return 0; }
+    else if (argument == L"--help" || argument == L"-h") { PrintUsage(); LocalFree(argv); return 0; }
     else if (argument == L"--port" && index + 1 < argc) {
       try { port = static_cast<uint16_t>(std::stoul(argv[++index])); } catch (...) { std::cerr << "Invalid port\n"; return 2; }
     } else if (argument == L"--data-dir" && index + 1 < argc) dataDirectory = argv[++index];
-    else { std::cerr << "Unknown argument\n"; PrintUsage(); return 2; }
+    else { std::cerr << "Unknown argument\n"; PrintUsage(); LocalFree(argv); return 2; }
   }
+  LocalFree(argv);
   if (selfTest) return focuslab::native::RunSelfTest();
   CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
   focuslab::native::TokenStore tokens(dataDirectory);
