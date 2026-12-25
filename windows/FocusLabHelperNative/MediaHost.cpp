@@ -120,8 +120,9 @@ void MediaHost::ThreadMain(std::wstring path, Display display, std::string resol
       config.hostWindow = desktop_->Window();
       config.width = static_cast<uint32_t>(display.width);
       config.height = static_cast<uint32_t>(display.height);
-      surfaceTarget_ = targetMode == SurfaceMode::DComp ? SurfaceTarget::DComp : SurfaceTarget::Layered;
-      config.surfaceTarget = surfaceTarget_;
+      const SurfaceTarget actualTarget = targetMode == SurfaceMode::DComp ? SurfaceTarget::DComp : SurfaceTarget::Layered;
+      surfaceTarget_ = actualTarget;
+      config.surfaceTarget = actualTarget;
       player_ = std::make_unique<MediaPlayer>();
       auto onEvent = [this](const PlayerEvent& event) {
         if (event.type == EventType::FirstFrame) firstFrame_.store(true, std::memory_order_release);
