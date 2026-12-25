@@ -13,6 +13,7 @@
 #include <wrl/client.h>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <filesystem>
 #include <fstream>
@@ -20,6 +21,7 @@
 #include <iostream>
 #include <sstream>
 #include <string>
+#include <thread>
 #include <thread>
 
 #pragma comment(lib, "mfplat.lib")
@@ -329,8 +331,10 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
   if (FAILED(playerInit)) {
     SetError(diag, L"device", playerInit, L"MediaPlayer.Initialize");
     diag.exitReason = L"error";
-    WriteReport(options.reportJson, diag);
     host.Destroy(diag);
+    diag.exitReason = L"error";
+    diag.exitRestored = true;
+    WriteReport(options.reportJson, diag);
     MFShutdown(); CoUninitialize(); return 6;
   }
   HRESULT hr = player.Open(options.mp4);
@@ -373,7 +377,6 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
       }
     });
   }
-  SetTimer(nullptr, 1, 16, nullptr);
   while (running) {
     MSG message;
     while (PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE)) {
@@ -417,7 +420,6 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     if (diag.error.hr != S_OK) running = false;
     Sleep(8);
   }
-  KillTimer(nullptr, 1);
   if (diag.exitReason.empty()) diag.exitReason = L"completed";
   diag.videoWidth = player.VideoWidth(); diag.videoHeight = player.VideoHeight();
   diag.durationSec = player.Duration() > 0 ? player.Duration() : diag.durationSec;
