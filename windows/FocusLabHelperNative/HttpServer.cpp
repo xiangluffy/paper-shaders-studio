@@ -238,8 +238,8 @@ std::string HelperService::ContentType(const HttpRequest& request) {
 }
 
 std::string HelperService::PercentDecode(std::string value) {
-  for (size_t i = 0; i + 2 < value.size(); ++i) {
-    if (value[i] == '%') {
+  for (size_t i = 0; i < value.size(); ++i) {
+    if (value[i] == '%' && i + 2 < value.size()) {
       const auto hex = [](char character) -> int {
         if (character >= '0' && character <= '9') return character - '0';
         if (character >= 'a' && character <= 'f') return character - 'a' + 10;
@@ -248,11 +248,8 @@ std::string HelperService::PercentDecode(std::string value) {
       };
       const int high = hex(value[i + 1]), low = hex(value[i + 2]);
       if (high >= 0 && low >= 0) { value.replace(i, 3, 1, static_cast<char>((high << 4) | low)); }
-    } else if (value[i] == '+') {
-      value[i] = ' ';
-    }
+    } else if (value[i] == '+') value[i] = ' ';
   }
-  if (!value.empty() && value.back() == '+') value.back() = ' ';
   return value;
 }
 
