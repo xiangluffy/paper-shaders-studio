@@ -54,6 +54,8 @@ struct Diagnostics {
   uint32_t videoHeight = 0;
   double durationSec = 0;
   std::wstring gpuAdapter;
+  uint64_t framesPresented = 0;
+  bool multithreadProtected = false;
   uint64_t firstFrameMs = 0;
   uint64_t loopCount = 0;
   uint64_t explorerRebuilds = 0;

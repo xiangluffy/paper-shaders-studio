@@ -8,7 +8,7 @@
 #include <mfmediaengine.h>
 #include <audioclient.h>
 #include <d3d11.h>
-#include <d3d11_1.h>
+#include <d3d11_4.h>
 #include <dxgi1_2.h>
 #include <dcomp.h>
 #include <wrl/client.h>
@@ -17,14 +17,6 @@
 #include <atomic>
 #include <functional>
 #include <string>
-
-// Some Windows SDK revisions omit the d3d11.h declaration even though the
-// interface is present in the runtime. Keep a local ABI-compatible declaration
-// so the multithread protection request remains explicit and portable.
-struct __declspec(uuid("9B7E4E00-342C-4106-A19F-4F2704F689F0")) ID3D11MultithreadCompat : IUnknown {
-  virtual BOOL STDMETHODCALLTYPE GetMultithreadProtected() = 0;
-  virtual HRESULT STDMETHODCALLTYPE SetMultithreadProtected(BOOL) = 0;
-};
 
 namespace focuslab::native {
 
@@ -52,6 +44,7 @@ struct PlayerConfig {
   bool preferHardware = true;
   bool loop = true;
   bool muted = true;
+  SurfaceTarget surfaceTarget = SurfaceTarget::DComp;
 };
 
 class MediaPlayer final : public IMFMediaEngineNotify {
@@ -81,6 +74,9 @@ class MediaPlayer final : public IMFMediaEngineNotify {
   bool HasFirstFrame() const noexcept { return firstFrame_; }
   uint32_t VideoWidth() const noexcept { return videoWidth_; }
   uint32_t VideoHeight() const noexcept { return videoHeight_; }
+  uint64_t FramesPresented() const noexcept { return framesPresented_; }
+  bool MultithreadProtected() const noexcept { return multithreadProtected_; }
+  std::string GpuAdapter() const { return gpuAdapter_; }
   double CurrentTime() const noexcept { return currentTime_; }
   double Duration() const noexcept { return duration_; }
   uint64_t LoopWrapCount() const noexcept { return loopWrapCount_; }
@@ -121,6 +117,9 @@ class MediaPlayer final : public IMFMediaEngineNotify {
   bool playRequested_ = false;
   uint32_t videoWidth_ = 0;
   uint32_t videoHeight_ = 0;
+  uint64_t framesPresented_ = 0;
+  bool multithreadProtected_ = false;
+  std::string gpuAdapter_;
   uint64_t loopWrapCount_ = 0;
   double currentTime_ = 0;
   double duration_ = 0;

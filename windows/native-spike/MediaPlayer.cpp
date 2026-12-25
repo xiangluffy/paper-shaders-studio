@@ -17,6 +17,7 @@ constexpr uint32_t kStageDComp = 40;
 constexpr uint32_t kStageEngine = 50;
 constexpr uint32_t kStageSource = 60;
 constexpr uint32_t kStageTransfer = 70;
+constexpr uint32_t kStagePresent = 80;
 
 }  // namespace
 
@@ -50,7 +51,7 @@ HRESULT MediaPlayer::Initialize(const PlayerConfig& config, EventSink sink) {
   initialized_ = true;
   if (FAILED(hr = MakeDevice())) return hr;
   if (FAILED(hr = MakeSwapChain())) return hr;
-  if (FAILED(hr = MakeDComp(config.hostWindow))) return hr;
+  if (config.surfaceTarget == SurfaceTarget::DComp && FAILED(hr = MakeDComp(config.hostWindow))) return hr;
 
   ComPtr<IMFAttributes> attrs;
   if (FAILED(hr = MFCreateAttributes(&attrs, 12))) {
@@ -114,8 +115,11 @@ HRESULT MediaPlayer::MakeDevice() {
     if (SUCCEEDED(hr)) Notify(EventType::Error, S_FALSE, kStageDevice, "using-warp-fallback");
   }
   if (FAILED(hr)) { Fail(hr, kStageDevice, "D3D11CreateDevice"); return hr; }
-  ComPtr<ID3D11MultithreadCompat> multithread;
-  if (SUCCEEDED(d3dDevice_.As(&multithread))) multithread->SetMultithreadProtected(TRUE);
+  ComPtr<ID3D11Multithread> multithread;
+  if (SUCCEEDED(d3dDevice_.As(&multithread))) {
+    multithread->SetMultithreadProtected(TRUE);
+    multithreadProtected_ = multithread->GetMultithreadProtected() == TRUE;
+  }
   ComPtr<IDXGIDevice> dxgiDevice;
   if (FAILED(hr = d3dDevice_.As(&dxgiDevice))) { Fail(hr, kStageDevice, "QueryInterface(IDXGIDevice)"); return hr; }
   UINT resetToken = 0;
@@ -123,6 +127,15 @@ HRESULT MediaPlayer::MakeDevice() {
   if (FAILED(hr)) { Fail(hr, kStageDevice, "MFCreateDXGIDeviceManager"); return hr; }
   hr = dxgiManager_->ResetDevice(d3dDevice_.Get(), resetToken);
   if (FAILED(hr)) { Fail(hr, kStageDevice, "IMFDXGIDeviceManager::ResetDevice"); return hr; }
+  ComPtr<IDXGIAdapter> adapter;
+  if (SUCCEEDED(dxgiDevice->GetAdapter(&adapter))) {
+    DXGI_ADAPTER_DESC1 description{};
+    if (SUCCEEDED(adapter->GetDesc1(&description))) {
+      int length = WideCharToMultiByte(CP_UTF8, 0, description.Description, -1, nullptr, 0, nullptr, nullptr);
+      gpuAdapter_.assign(static_cast<size_t>((length > 0 ? length : 1) - 1), '\0');
+      if (length > 1) WideCharToMultiByte(CP_UTF8, 0, description.Description, -1, gpuAdapter_.data(), length - 1, nullptr, nullptr);
+    }
+  }
   return S_OK;
 }
 
@@ -139,10 +152,16 @@ HRESULT MediaPlayer::MakeSwapChain() {
   desc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
   desc.Stereo = FALSE; desc.SampleDesc.Count = 1; desc.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
   desc.BufferCount = 2; desc.Scaling = DXGI_SCALING_STRETCH;
-  desc.SwapEffect = DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL;
-  desc.AlphaMode = DXGI_ALPHA_MODE_PREMULTIPLIED;
-  hr = factory->CreateSwapChainForComposition(d3dDevice_.Get(), &desc, nullptr, &swapChain_);
-  if (FAILED(hr)) { Fail(hr, kStageSwapChain, "CreateSwapChainForComposition"); return hr; }
+  if (config_.surfaceTarget == SurfaceTarget::Layered) {
+    desc.SwapEffect = DXGI_SWAP_EFFECT_DISCARD;
+    desc.AlphaMode = DXGI_ALPHA_MODE_UNSPECIFIED;
+    hr = factory->CreateSwapChainForHwnd(d3dDevice_.Get(), config_.hostWindow, &desc, nullptr, nullptr, &swapChain_);
+  } else {
+    desc.SwapEffect = DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL;
+    desc.AlphaMode = DXGI_ALPHA_MODE_PREMULTIPLIED;
+    hr = factory->CreateSwapChainForComposition(d3dDevice_.Get(), &desc, nullptr, &swapChain_);
+  }
+  if (FAILED(hr)) { Fail(hr, kStageSwapChain, config_.surfaceTarget == SurfaceTarget::Layered ? "CreateSwapChainForHwnd" : "CreateSwapChainForComposition"); return hr; }
   return S_OK;
 }
 
@@ -174,7 +193,7 @@ HRESULT MediaPlayer::Open(const std::wstring& path) {
   SysFreeString(source);
   if (FAILED(hr)) { Fail(hr, kStageSource, "IMFMediaEngine::SetSource"); return hr; }
   ready_ = false; firstFrame_ = false; playing_ = false; currentTime_ = 0; duration_ = 0; loopWrapCount_ = 0;
-  playRequested_ = false; videoWidth_ = 0; videoHeight_ = 0;
+  playRequested_ = false; videoWidth_ = 0; videoHeight_ = 0; framesPresented_ = 0;
   transferPending_ = true;
   return S_OK;
 }
@@ -213,13 +232,16 @@ HRESULT MediaPlayer::SetLoop(bool loop) {
 }
 
 HRESULT MediaPlayer::BindSurface(HWND hostWindow, SurfaceTarget target) {
-  (void)target;  // Layered host uses the same composition swapchain; hoststyles owns its HWND.
-  if (!swapChain_) return E_UNEXPECTED;
-  // Rebuild only the DComp target/visual. The IMFMediaEngine and swapchain stay
-  // alive, so Explorer/WorkerW recreation does not reset playback or duration.
-  HRESULT hr = MakeDComp(hostWindow);
-  if (FAILED(hr)) { Fail(hr, kStageDComp, "BindSurface"); return hr; }
+  if (!d3dDevice_) return E_UNEXPECTED;
+  dcompVisual_.Reset(); dcompTarget_.Reset(); dcompDevice_.Reset(); swapChain_.Reset();
   config_.hostWindow = hostWindow;
+  config_.surfaceTarget = target;
+  HRESULT hr = MakeSwapChain();
+  if (FAILED(hr)) { Fail(hr, kStageSwapChain, target == SurfaceTarget::Layered ? "BindSurface/CreateSwapChainForHwnd" : "BindSurface/CreateSwapChainForComposition"); return hr; }
+  if (target == SurfaceTarget::DComp) {
+    hr = MakeDComp(hostWindow);
+    if (FAILED(hr)) { Fail(hr, kStageDComp, "BindSurface/CreateTargetForHwnd"); return hr; }
+  }
   Notify(EventType::SurfaceBound, S_OK, kStageDComp, "surface-rebound");
   return S_OK;
 }
@@ -246,9 +268,22 @@ HRESULT MediaPlayer::TransferFrame() {
   RECT destination{0, 0, static_cast<LONG>(config_.width), static_cast<LONG>(config_.height)};
   MFARGB border{0, 0, 0, 255};
   hr = engineEx_->TransferVideoFrame(backBuffer.Get(), &source, &destination, &border);
-  if (FAILED(hr)) { Fail(hr, kStageTransfer, "IMFMediaEngineEx::TransferVideoFrame"); return hr; }
-  hr = swapChain_->Present(1, 0);
-  if (FAILED(hr)) { Fail(hr, kStageTransfer, "SwapChain::Present"); return hr; }
+  if (FAILED(hr)) {
+    if (hr == DXGI_ERROR_DEVICE_REMOVED || hr == DXGI_ERROR_DEVICE_RESET) {
+      const HRESULT reason = d3dDevice_->GetDeviceRemovedReason();
+      Fail(hr, kStageTransfer, (std::string("IMFMediaEngineEx::TransferVideoFrame (deviceRemovedReason=") + HrText(reason) + ")").c_str());
+    } else Fail(hr, kStageTransfer, "IMFMediaEngineEx::TransferVideoFrame");
+    return hr;
+  }
+  hr = swapChain_->Present(0, 0);
+  if (FAILED(hr)) {
+    if (hr == DXGI_ERROR_DEVICE_REMOVED || hr == DXGI_ERROR_DEVICE_RESET) {
+      const HRESULT reason = d3dDevice_->GetDeviceRemovedReason();
+      Fail(hr, kStagePresent, (std::string("SwapChain::Present (deviceRemovedReason=") + HrText(reason) + ")").c_str());
+    } else Fail(hr, kStagePresent, "SwapChain::Present");
+    return hr;
+  }
+  ++framesPresented_;
   if (!firstFrame_) { firstFrame_ = true; Notify(EventType::FirstFrame, S_OK, kStageTransfer, "frame-transferred"); }
   return S_OK;
 }

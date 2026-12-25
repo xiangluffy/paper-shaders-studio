@@ -85,6 +85,28 @@ std::string JsonEscape(const std::wstring& value) {
 
 std::string JsonBool(bool value) { return value ? "true" : "false"; }
 
+std::wstring Utf8ToWide(const std::string& value) {
+  if (value.empty()) return {};
+  const int length = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, value.data(), static_cast<int>(value.size()), nullptr, 0);
+  if (length <= 0) return L"<invalid UTF-8 diagnostic>";
+  std::wstring output(static_cast<size_t>(length), L'\0');
+  MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, value.data(), static_cast<int>(value.size()), output.data(), length);
+  return output;
+}
+
+std::wstring StageName(uint32_t stage) {
+  switch (stage) {
+    case 20: return L"device";
+    case 30: return L"swapchain";
+    case 40: return L"dcomp";
+    case 50: return L"media_open";
+    case 60: return L"media_open";
+    case 70: return L"transfer";
+    case 80: return L"present";
+    default: return L"helper_error";
+  }
+}
+
 std::string JsonRect(const RECT& rect) {
   std::ostringstream output;
   output << "{\"left\":" << rect.left << ",\"top\":" << rect.top
@@ -195,6 +217,8 @@ std::string ToJson(const Diagnostics& diag) {
       << "  \"videoHeight\": " << diag.videoHeight << ",\n"
       << "  \"durationSec\": " << std::fixed << std::setprecision(3) << diag.durationSec << ",\n"
       << "  \"gpuAdapter\": " << JsonEscape(diag.gpuAdapter) << ",\n"
+      << "  \"framesPresented\": " << diag.framesPresented << ",\n"
+      << "  \"multithreadProtected\": " << JsonBool(diag.multithreadProtected) << ",\n"
       << "  \"firstFrameMs\": " << diag.firstFrameMs << ",\n"
       << "  \"loopCount\": " << diag.loopCount << ",\n"
       << "  \"explorerRebuilds\": " << diag.explorerRebuilds << ",\n"
@@ -288,6 +312,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
   config.hostWindow = host.Window();
   config.width = static_cast<uint32_t>((std::max)(1L, monitor.rect.right - monitor.rect.left));
   config.height = static_cast<uint32_t>((std::max)(1L, monitor.rect.bottom - monitor.rect.top));
+  config.surfaceTarget = options.surface == SurfaceMode::DComp ? SurfaceTarget::DComp : SurfaceTarget::Layered;
   MediaPlayer player;
   const ULONGLONG started = GetTickCount64();
   player.Initialize(config, [&](const PlayerEvent& event) {
@@ -298,7 +323,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     }
     if (event.type == focuslab::native::EventType::LoopWrap) diag.loopCount = event.loopWrapCount;
     if (event.type == focuslab::native::EventType::Error && diag.error.hr == S_OK) {
-      diag.error.stage = L"media_open"; diag.error.hr = event.hr; diag.error.message = std::wstring(event.detail.begin(), event.detail.end());
+      diag.error.stage = StageName(event.stage); diag.error.hr = event.hr; diag.error.message = Utf8ToWide(event.detail);
     }
   });
   HRESULT hr = player.Open(options.mp4);
@@ -307,6 +332,33 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
   if (FAILED(hr)) SetError(diag, L"playback_start", hr, L"MediaPlayer.Play");
 
   bool running = SUCCEEDED(hr);
+  const DWORD mainThreadId = GetCurrentThreadId();
+  std::atomic<bool> mainExited{false};
+  std::thread watchdog;
+  if (options.durationSec > 0 || !options.stopFile.empty()) {
+    watchdog = std::thread([&, mainThreadId] {
+      bool quitPosted = false;
+      ULONGLONG quitAt = 0;
+      while (!mainExited.load(std::memory_order_acquire)) {
+        const ULONGLONG now = GetTickCount64();
+        const bool durationExpired = options.durationSec > 0 && now - started > (static_cast<ULONGLONG>(options.durationSec) + 5ULL) * 1000ULL;
+        const bool stopExpired = !options.stopFile.empty() && FileExists(options.stopFile);
+        if ((durationExpired || stopExpired) && !quitPosted) {
+          PostThreadMessageW(mainThreadId, WM_QUIT, 0, 0); quitPosted = true; quitAt = now;
+        } else if (quitPosted && now - quitAt > 2000ULL && !mainExited.load(std::memory_order_acquire)) {
+          Diagnostics forced = diag;
+          forced.exitReason = L"watchdog_timeout";
+          forced.error.stage = L"watchdog";
+          forced.error.hr = HRESULT_FROM_WIN32(ERROR_TIMEOUT);
+          forced.error.win32 = ERROR_TIMEOUT;
+          forced.error.message = L"watchdog forced exit after main thread did not stop";
+          WriteReport(options.reportJson, forced);
+          ExitProcess(7);
+        }
+        Sleep(100);
+      }
+    });
+  }
   SetTimer(nullptr, 1, 16, nullptr);
   while (running) {
     MSG message;
@@ -334,6 +386,10 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
   diag.videoWidth = player.VideoWidth(); diag.videoHeight = player.VideoHeight();
   diag.durationSec = player.Duration() > 0 ? player.Duration() : diag.durationSec;
   diag.loopCount = player.LoopWrapCount();
+  diag.framesPresented = player.FramesPresented();
+  diag.multithreadProtected = player.MultithreadProtected();
+  if (!player.GpuAdapter().empty()) diag.gpuAdapter = Utf8ToWide(player.GpuAdapter());
+  if (diag.error.hr != S_OK) diag.exitReason = L"error";
   player.Stop();
   player.Shutdown();
   const HWND savedHostHwnd = diag.hostHwnd;
@@ -345,6 +401,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
   diag.exitReason = savedExitReason;
   diag.exitRestored = !IsWindow(savedChildHwnd);
   WriteReport(options.reportJson, diag);
+  mainExited.store(true, std::memory_order_release);
+  if (watchdog.joinable()) watchdog.join();
   MFShutdown();
   CoUninitialize();
   return diag.error.hr == S_OK ? 0 : 6;
