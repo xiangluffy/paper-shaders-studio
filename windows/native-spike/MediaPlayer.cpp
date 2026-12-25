@@ -59,8 +59,6 @@ HRESULT MediaPlayer::Initialize(const PlayerConfig& config, EventSink sink) {
   attrs->SetUnknown(MF_MEDIA_ENGINE_CALLBACK, this);
   attrs->SetUINT32(MF_MEDIA_ENGINE_AUDIO_CATEGORY, AudioCategory_GameMedia);
   attrs->SetUINT32(MF_MEDIA_ENGINE_CONTENT_PROTECTION_FLAGS, 0);
-  attrs->SetUINT32(MF_MEDIA_ENGINE_REAL_TIME_MODE, TRUE);
-  attrs->SetUINT32(MF_MEDIA_ENGINE_WAITFORSTABLE_STATE, TRUE);
   attrs->SetUINT32(MF_MEDIA_ENGINE_VIDEO_OUTPUT_FORMAT, MFVideoFormat_ARGB32.Data1);
   hr = CoCreateInstance(CLSID_MFMediaEngineClassFactory, nullptr,
                         CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&engineFactory_));
