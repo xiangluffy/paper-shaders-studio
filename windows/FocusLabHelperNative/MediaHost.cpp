@@ -72,6 +72,10 @@ void MediaHost::Destroy() {
   const auto threadId = hostWin32ThreadId_.load(std::memory_order_acquire);
   if (threadId != 0) PostThreadMessageW(threadId, WM_QUIT, 0, 0);
   if (hostThread_.joinable() && std::this_thread::get_id() != hostThread_.get_id()) hostThread_.join();
+  {
+    std::lock_guard lock(commandMutex_);
+    commands_.clear();
+  }
   hostThreadId_ = {};
   hostWin32ThreadId_.store(0, std::memory_order_release);
   attached_.store(false, std::memory_order_release);
@@ -95,7 +99,7 @@ void MediaHost::ThreadMain(std::wstring path, Display display, std::string resol
     }
   };
   const HRESULT comResult = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
-  const bool comReady = SUCCEEDED(comResult) || comResult == RPC_E_CHANGED_MODE;
+  const bool comReady = SUCCEEDED(comResult);
   bool mfReady = false;
   if (comReady && SUCCEEDED(MFStartup(MF_VERSION, MFSTARTUP_FULL))) mfReady = true;
 
@@ -132,7 +136,7 @@ void MediaHost::ThreadMain(std::wstring path, Display display, std::string resol
     if (player_) { player_->Stop(); player_->Shutdown(); player_.reset(); }
     desktop_.reset(); currentHost_ = nullptr;
     if (mfReady) MFShutdown();
-    if (comReady && comResult != RPC_E_CHANGED_MODE) CoUninitialize();
+    if (comReady) CoUninitialize();
     return;
   }
 
@@ -149,7 +153,7 @@ void MediaHost::ThreadMain(std::wstring path, Display display, std::string resol
     if (player_) { player_->Stop(); player_->Shutdown(); player_.reset(); }
     desktop_.reset(); currentHost_ = nullptr;
     if (mfReady) MFShutdown();
-    if (comReady && comResult != RPC_E_CHANGED_MODE) CoUninitialize();
+    if (comReady) CoUninitialize();
     return;
   }
 
@@ -168,7 +172,7 @@ void MediaHost::ThreadMain(std::wstring path, Display display, std::string resol
   if (player_) { player_->Stop(); player_->Shutdown(); player_.reset(); }
   desktop_.reset(); currentHost_ = nullptr;
   if (mfReady) MFShutdown();
-  if (comReady && comResult != RPC_E_CHANGED_MODE) CoUninitialize();
+  if (comReady) CoUninitialize();
 }
 
 bool MediaHost::Dispatch(const std::function<bool()>& action, std::chrono::milliseconds timeout) {

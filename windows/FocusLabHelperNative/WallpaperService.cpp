@@ -29,6 +29,11 @@ bool IsTerminal(const std::string& state) {
   return state == "completed" || state == "failed" || state == "cancelled";
 }
 
+std::wstring CurrentDesktopPath() {
+  wchar_t path[MAX_PATH]{};
+  return SystemParametersInfoW(SPI_GETDESKWALLPAPER, MAX_PATH, path, 0) && path[0] != L'\0' ? path : L"";
+}
+
 bool SetDesktopPath(const std::wstring& path) {
   return !path.empty() && SystemParametersInfoW(SPI_SETDESKWALLPAPER, 0, const_cast<wchar_t*>(path.c_str()),
                                                 SPIF_UPDATEINIFILE | SPIF_SENDCHANGE) != FALSE;
@@ -227,7 +232,8 @@ Operation WallpaperService::Apply(const std::string& kind, const std::string& bo
           success = host->Attach(path, display, resolution.empty() ? "4k" : resolution) && host->Reveal();
           if (success) {
             auto& assignment = assignments_[display.id];
-            const auto previousStatic = assignment.mode == "static" ? assignment.path : assignment.previousStaticPath;
+            const auto previousStatic = assignment.mode == "static" && !assignment.path.empty() ? assignment.path :
+                                        !assignment.previousStaticPath.empty() ? assignment.previousStaticPath : CurrentDesktopPath();
             if (assignment.host) assignment.host->Stop();
             assignment.host = std::move(host); assignment.state = "running"; assignment.mode = "live";
             assignment.operationId = operation.id; assignment.lastError.clear(); assignment.fallbackPath.clear();

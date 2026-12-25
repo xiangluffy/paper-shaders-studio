@@ -44,7 +44,7 @@ class MediaHost final {
   void Destroy();
   void ThreadMain(std::wstring path, Display display, std::string resolution,
                   std::shared_ptr<std::promise<bool>> ready);
-  bool Dispatch(const std::function<bool()>& action, std::chrono::milliseconds timeout = std::chrono::seconds(5));
+  bool Dispatch(const std::function<bool()>& action, std::chrono::milliseconds timeout = std::chrono::milliseconds(5000));
   void PumpMessages();
   void RunCommands();
   void RebindDesktop();
