@@ -1,15 +1,15 @@
-name: Build Windows FocusLab helper
-run-name: 'FocusLab Windows helper • ${{ github.ref_name }} @ ${{ github.sha }}'
+name: Build Windows FocusLab native helper
+run-name: 'FocusLab native Windows helper • ${{ github.ref_name }} @ ${{ github.sha }}'
 
 on:
   push:
     branches: [feat/desktop-helper-v1]
     paths:
-      - 'windows/FocusLabHelper/**'
+      - 'windows/FocusLabHelperNative/**'
       - '.github/workflows/build-windows-helper.yml'
   pull_request:
     paths:
-      - 'windows/FocusLabHelper/**'
+      - 'windows/FocusLabHelperNative/**'
       - '.github/workflows/build-windows-helper.yml'
   workflow_dispatch:
 
@@ -19,61 +19,52 @@ permissions:
 jobs:
   build:
     runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-dotnet@v4
+      - uses: ilammy/msvc-dev-cmd@v1
         with:
-          dotnet-version: '10.0.x'
-      - name: Restore
-        run: dotnet restore windows/FocusLabHelper/FocusLabHelper.csproj
-      - name: Build
-        run: dotnet build windows/FocusLabHelper/FocusLabHelper.csproj --configuration Release --no-restore
-      - name: Protocol validation
-        run: dotnet run --project windows/FocusLabHelper/FocusLabHelper.csproj --configuration Release --no-build -- --self-test
-      - name: Actual HTTP service validation
-        run: dotnet run --project windows/FocusLabHelper/FocusLabHelper.csproj --configuration Release --no-build -- --service-self-test
-      - name: Publish self-contained x64 helper
-        shell: pwsh
+          arch: x64
+      - name: Compile native helper
         run: |
-          dotnet publish windows/FocusLabHelper/FocusLabHelper.csproj --configuration Release --runtime win-x64 --self-contained true --output artifacts/win-x64
-          $runtimePath = 'windows/FocusLabHelper/bin/Release/net10.0-windows/win-x64/FocusLabHelper.runtimeconfig.json'
-          $runtime = Get-Content $runtimePath -Raw | ConvertFrom-Json
-          if ($runtime.runtimeOptions.framework -or $runtime.runtimeOptions.frameworks) { throw 'Published package still requires an external shared framework.' }
-          Copy-Item $runtimePath artifacts/win-x64/RUNTIME.json
-          & artifacts/win-x64/FocusLabHelper.exe --self-test
-          if ($LASTEXITCODE -ne 0) { throw 'Published executable self-test failed.' }
-          & artifacts/win-x64/FocusLabHelper.exe --status-fixture | Set-Content artifacts/win-x64/status-fixture.json -Encoding utf8
-          @'
-          FocusLab Helper for Windows 11
-
-          Self-contained .NET 10 x64 build; no SDK or runtime installation is required.
-          Extract this zip and run FocusLabHelper.exe.
-          The helper binds only to http://127.0.0.1:47321. Run FocusLabHelper.exe
-          --register-wake once to register only the per-user focuslab-helper://wake URI
-          (no Startup folder or Run key is created). Run FocusLabHelper.exe --unregister-wake
-          to remove that URI registration, or --revoke to remove the DPAPI pairing token
-          and URI registration. The tray menu provides pause/resume/stop, revoke-all, and exit;
-          closing the console also exits. Pair from the FocusLab web app; tokens
-          are protected with Windows DPAPI and are never placed in URLs or logs.
-
-          This self-contained CI build is unsigned. Windows desktop, Explorer recovery,
-          and RTX hardware decode verification remain Phase 3 Ace tests on XZ-PC.
-
-          首次使用：解压后双击运行；若弹出SmartScreen提示，点“更多信息 → 仍要运行”。
-          本测试包未签名，请仅在确认下载来源后运行。
-          '@ | Set-Content artifacts/win-x64/INSTALL.txt -Encoding UTF8
-          New-Item -ItemType Directory -Force staging | Out-Null
-          Compress-Archive -Path artifacts/win-x64/* -DestinationPath staging/FocusLab-Wallpaper-Helper-Windows-x64.zip -Force
-          $hash = (Get-FileHash staging/FocusLab-Wallpaper-Helper-Windows-x64.zip -Algorithm SHA256).Hash.ToLowerInvariant()
-          "$hash  FocusLab-Wallpaper-Helper-Windows-x64.zip" | Set-Content staging/FocusLab-Wallpaper-Helper-Windows-x64.zip.sha256 -Encoding ASCII
-          Copy-Item artifacts/win-x64/INSTALL.txt staging/INSTALL.txt
-          Get-ChildItem staging | Format-Table Name,Length
-      - name: Validate real Windows JSON with browser client
-        shell: pwsh
+          New-Item -ItemType Directory -Force build/native-helper | Out-Null
+          rc /nologo /fo build/native-helper/FocusLabHelperNative.res windows/FocusLabHelperNative/FocusLabHelperNative.rc
+          cl /nologo /std:c++20 /O2 /MT /EHsc /W4 /permissive- /DUNICODE /D_UNICODE /DWIN32_LEAN_AND_MEAN /D_WIN32_WINNT=0x0A00 `
+            windows/FocusLabHelperNative/main.cpp windows/FocusLabHelperNative/Protocol.cpp `
+            windows/FocusLabHelperNative/TokenStore.cpp windows/FocusLabHelperNative/DisplayService.cpp `
+            windows/FocusLabHelperNative/MediaHost.cpp windows/FocusLabHelperNative/WallpaperService.cpp `
+            windows/FocusLabHelperNative/HttpServer.cpp windows/FocusLabHelperNative/SelfTest.cpp `
+            build/native-helper/FocusLabHelperNative.res `
+            /Fe:build/native-helper/FocusLabHelper.exe `
+            /link /SUBSYSTEM:WINDOWS /ENTRY:wmainCRTStartup /OUT:build/native-helper/FocusLabHelper.exe `
+            user32.lib gdi32.lib shell32.lib ole32.lib oleaut32.lib advapi32.lib crypt32.lib bcrypt.lib `
+            ws2_32.lib shlwapi.lib propsys.lib mfplat.lib mfreadwrite.lib mfuuid.lib
+      - name: Verify system-only dependencies
         run: |
-          npm ci --ignore-scripts
-          node --import tsx scripts/verify-helper-status.mjs artifacts/win-x64/status-fixture.json
+          dumpbin /dependents build/native-helper/FocusLabHelper.exe | Tee-Object build/native-helper/dependents.txt
+          if (Select-String -Path build/native-helper/dependents.txt -Pattern 'VCRUNTIME|MSVCP|clr|hostfxr|hostpolicy|third' -Quiet) { throw 'runtime or third-party dependency detected' }
+      - name: Run native self-test
+        run: |
+          build/native-helper/FocusLabHelper.exe --self-test
+          if ($LASTEXITCODE -ne 0) { throw 'native helper self-test failed' }
+      - name: Package helper
+        run: |
+          $stage = 'build/native-helper/package'
+          New-Item -ItemType Directory -Force $stage | Out-Null
+          Copy-Item build/native-helper/FocusLabHelper.exe $stage
+          Copy-Item windows/FocusLabHelperNative/INSTALL.txt $stage
+          $hash = (Get-FileHash $stage/FocusLabHelper.exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  FocusLabHelper.exe" | Set-Content -Encoding ascii $stage/SHA256.txt
+          Compress-Archive -Path "$stage/*" -DestinationPath build/native-helper/FocusLab-Wallpaper-Helper-Windows-x64.zip -CompressionLevel Optimal -Force
+          $zip = Get-Item build/native-helper/FocusLab-Wallpaper-Helper-Windows-x64.zip
+          if ($zip.Length -ge 1.5MB) { throw "helper archive is $($zip.Length) bytes, expected < 1.5 MB" }
+          Expand-Archive $zip.FullName build/native-helper/unzip-check -Force
+          if (-not (Test-Path build/native-helper/unzip-check/FocusLabHelper.exe)) { throw 'zip verification failed' }
+          Get-FileHash $zip.FullName -Algorithm SHA256
       - uses: actions/upload-artifact@v4
         with:
           name: FocusLab-Wallpaper-Helper-Windows-x64
-          path: staging
+          path: build/native-helper/FocusLab-Wallpaper-Helper-Windows-x64.zip
+          if-no-files-found: error

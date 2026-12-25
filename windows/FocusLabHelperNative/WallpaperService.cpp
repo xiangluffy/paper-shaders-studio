@@ -1,0 +1,234 @@
+#include "WallpaperService.h"
+
+#include <windows.h>
+
+#include <filesystem>
+#include <fstream>
+#include <iterator>
+#include <optional>
+#include <utility>
+
+namespace focuslab::native {
+namespace {
+std::string JsonOperation(const Operation& operation) {
+  std::string result = "{\"id\":" + JsonString(operation.id) + ",\"kind\":" + JsonString(operation.kind) +
+                       ",\"state\":" + JsonString(operation.state) + ",\"createdAt\":" + JsonString(operation.createdAt) +
+                       ",\"updatedAt\":" + JsonString(operation.updatedAt);
+  if (!operation.errorMessage.empty()) {
+    result += ",\"error\":{\"code\":" + JsonString(operation.errorCode) + ",\"message\":" +
+              JsonString(operation.errorMessage) + ",\"retryable\":false}";
+  }
+  if (!operation.topologyRevision.empty()) result += ",\"displayTopologyRevision\":" + JsonString(operation.topologyRevision);
+  return result + "}";
+}
+
+}  // namespace
+
+WallpaperService::WallpaperService(std::wstring mediaDirectory) {
+  if (mediaDirectory.empty()) {
+    wchar_t path[MAX_PATH]{};
+    const auto length = GetEnvironmentVariableW(L"LOCALAPPDATA", path, MAX_PATH);
+    mediaDirectory = length && length < MAX_PATH ? std::wstring(path, length) + L"\\FocusLabHelperNative\\media"
+                                                  : L".\\FocusLabHelperNative\\media";
+  }
+  mediaDirectory_ = std::move(mediaDirectory);
+  std::error_code error;
+  std::filesystem::create_directories(mediaDirectory_, error);
+}
+
+WallpaperService::~WallpaperService() { RevokeAndStop(); }
+
+std::string WallpaperService::TopologyRevision() const { return displays_.TopologyRevision(); }
+
+std::string WallpaperService::StatusJson(const TokenStore& tokens) const {
+  std::lock_guard lock(mutex_);
+  const auto displays = displays_.Enumerate();
+  std::string state = "idle";
+  if (!activeOperation_.empty()) state = operations_.at(activeOperation_).state == "completed" ? "applying" : "uploading";
+  for (const auto& [id, assignment] : assignments_) if (assignment.state == "running") state = "running";
+  for (const auto& [id, assignment] : assignments_) if (assignment.state == "paused") state = "paused";
+  std::string result = "{\"protocol\":\"1.0\",\"version\":\"" + std::string(kHelperVersion) +
+                       "\",\"platform\":\"win32\",\"paired\":" + (tokens.IsPaired() ? "true" : "false") +
+                       ",\"state\":" + JsonString(state) + ",\"stateRevision\":" + std::to_string(stateRevision_) +
+                       ",\"displayTopologyRevision\":" + JsonString(TopologyRevision()) + ",\"updatedAt\":" + JsonString(updatedAt_) +
+                       ",\"displays\":[";
+  for (size_t index = 0; index < displays.size(); ++index) {
+    if (index) result += ',';
+    const auto& display = displays[index];
+    const auto found = assignments_.find(display.id);
+    const auto stateValue = found == assignments_.end() ? "idle" : found->second.state;
+    result += "{\"id\":" + JsonString(display.id) + ",\"name\":" + JsonString(display.name) +
+              ",\"width\":" + std::to_string(display.width) + ",\"height\":" + std::to_string(display.height) +
+              ",\"scale\":" + std::to_string(display.scale) + ",\"isMain\":" + (display.isMain ? "true" : "false") +
+              ",\"state\":" + JsonString(stateValue) + "}";
+  }
+  result += "],\"activeOperation\":" + (activeOperation_.empty() ? "null" : JsonString(activeOperation_)) + "}";
+  return result;
+}
+
+std::optional<Operation> WallpaperService::GetOperation(const std::string& id) const {
+  std::lock_guard lock(mutex_);
+  const auto it = operations_.find(id);
+  return it == operations_.end() ? std::nullopt : std::optional<Operation>(it->second);
+}
+
+std::optional<Operation> WallpaperService::FindIdempotency(const std::string& key) const {
+  std::lock_guard lock(mutex_);
+  const auto it = idempotency_.find(key);
+  if (it == idempotency_.end()) return std::nullopt;
+  const auto operation = operations_.find(it->second);
+  return operation == operations_.end() ? std::nullopt : std::optional<Operation>(operation->second);
+}
+
+Operation WallpaperService::Cancel(const std::string& id) {
+  std::lock_guard lock(mutex_);
+  auto it = operations_.find(id);
+  if (it == operations_.end()) return Operation{id, "", "failed", IsoNow(), IsoNow(), "invalid_state", "Operation not found"};
+  if (it->second.state != "completed" && it->second.state != "failed" && it->second.state != "cancelled") {
+    it->second.state = "cancelled";
+    it->second.updatedAt = IsoNow();
+    if (activeOperation_ == id) activeOperation_.clear();
+    ++stateRevision_;
+    updatedAt_ = it->second.updatedAt;
+  }
+  return it->second;
+}
+
+Operation WallpaperService::Control(const std::string& action, const std::string& target) {
+  std::lock_guard lock(mutex_);
+  Operation operation{NewId("op_"), "control", "completed", IsoNow(), IsoNow()};
+  if (action != "pause" && action != "resume" && action != "stop") {
+    operation.state = "failed"; operation.errorCode = "invalid_state"; operation.errorMessage = "Unknown control action";
+    operations_[operation.id] = operation; return operation;
+  }
+  const auto selected = Resolve(target);
+  for (const auto& display : selected) {
+    auto it = assignments_.find(display.id);
+    if (it == assignments_.end() || !it->second.host) {
+      if (action != "stop") { operation.state = "failed"; operation.errorCode = "invalid_state"; operation.errorMessage = "The selected display has no live wallpaper"; break; }
+      continue;
+    }
+    if (action == "pause") { if (!it->second.host->Pause()) { operation.state = "failed"; break; } it->second.state = "paused"; }
+    else if (action == "resume") { if (!it->second.host->Resume()) { operation.state = "failed"; break; } it->second.state = "running"; }
+    else { it->second.host->Stop(); it->second.host.reset(); it->second.state = "idle"; it->second.mode = "static"; }
+  }
+  operations_[operation.id] = operation;
+  ++stateRevision_; updatedAt_ = operation.updatedAt;
+  return operation;
+}
+
+Operation WallpaperService::Apply(const std::string& kind, const std::string& body, const std::string& contentType,
+                                  const std::string& target, const std::string& resolution, const std::string& title,
+                                  const std::string& idempotencyKey) {
+  std::lock_guard lock(mutex_);
+  if (!idempotencyKey.empty()) {
+    const auto previous = idempotency_.find(idempotencyKey);
+    if (previous != idempotency_.end()) return operations_[previous->second];
+  }
+  if (!activeOperation_.empty()) return Operation{NewId("op_"), kind, "failed", IsoNow(), IsoNow(), "busy", "Another wallpaper operation is still active"};
+  const auto expectedType = kind == "live" ? "video/mp4" : "image/png";
+  if (contentType != expectedType) return Operation{NewId("op_"), kind, "failed", IsoNow(), IsoNow(), "invalid_media", "Raw PNG or MP4 with its exact MIME is required"};
+  if ((kind == "live" && !ValidateMp4(body)) || (kind != "live" && !ValidatePng(body, resolution)))
+    return Operation{NewId("op_"), kind, "failed", IsoNow(), IsoNow(), "invalid_media", "The media payload is invalid"};
+  const auto selected = Resolve(target);
+  if (selected.empty()) return Operation{NewId("op_"), kind, "failed", IsoNow(), IsoNow(), "display_not_found", "The selected display is no longer present"};
+  const auto topology = TopologyRevision();
+  auto operation = NewOperation(kind == "fallback" ? "fallback-frame" : kind, target, topology);
+  if (idempotencyKey.empty() == false) idempotency_[idempotencyKey] = operation.id;
+  if (body.size() > (kind == "live" ? kLiveMaxBytes : kPngMaxBytes)) {
+    operation.state = "failed"; operation.errorCode = "payload_too_large"; operation.errorMessage = "Media exceeds the size limit";
+  } else {
+    std::wstring path;
+    if (!SaveMedia(body, kind, path)) { operation.state = "failed"; operation.errorCode = "helper_error"; operation.errorMessage = "Media could not be staged"; }
+    else {
+      bool success = true;
+      for (const auto& display : selected) {
+        Assignment& assignment = assignments_[display.id];
+        if (kind == "live") {
+          auto host = std::make_shared<MediaHost>();
+          success = host->Attach(path, display, resolution.empty() ? "4k" : resolution) && host->Reveal();
+          if (success) { assignment.host = std::move(host); assignment.state = "running"; assignment.mode = "live"; }
+        } else {
+          success = SystemParametersInfoW(SPI_SETDESKWALLPAPER, 0, path.data(), SPIF_UPDATEINIFILE | SPIF_SENDCHANGE) != FALSE;
+          assignment.state = "idle"; assignment.mode = "static";
+        }
+        assignment.path = path; assignment.resolution = resolution; assignment.title = title;
+        if (!success) break;
+      }
+      if (success) operation.state = "completed";
+      else { operation.state = "failed"; operation.errorCode = "helper_error"; operation.errorMessage = "Windows rejected the desktop surface"; }
+    }
+  }
+  operation.updatedAt = IsoNow();
+  operations_[operation.id] = operation;
+  activeOperation_.clear();
+  ++stateRevision_; updatedAt_ = operation.updatedAt;
+  return operation;
+}
+
+void WallpaperService::RevokeAndStop() {
+  std::lock_guard lock(mutex_);
+  for (auto& [id, assignment] : assignments_) if (assignment.host) assignment.host->Stop();
+  assignments_.clear();
+}
+
+Operation WallpaperService::NewOperation(const std::string& kind, const std::string& target, const std::string& topology) {
+  Operation operation{NewId("op_"), kind, "uploading", IsoNow(), IsoNow(), {}, {}, target, topology};
+  operations_[operation.id] = operation;
+  activeOperation_ = operation.id;
+  ++stateRevision_; updatedAt_ = operation.updatedAt;
+  return operation;
+}
+
+bool WallpaperService::SaveMedia(const std::string& body, const std::string& kind, std::wstring& path) const {
+  const auto name = ToWide(NewId()) + (kind == "live" ? L".mp4" : L".png");
+  path = mediaDirectory_ + L"\\" + name;
+  std::ofstream file(path, std::ios::binary | std::ios::trunc);
+  if (!file) return false;
+  file.write(body.data(), static_cast<std::streamsize>(body.size()));
+  return file.good();
+}
+
+bool WallpaperService::ValidatePng(const std::string& body, const std::string& resolution) const {
+  static constexpr unsigned char signature[] = {137, 80, 78, 71, 13, 10, 26, 10};
+  if (body.size() < 24 || !std::equal(std::begin(signature), std::end(signature), reinterpret_cast<const unsigned char*>(body.data()))) return false;
+  const auto read = [&](size_t offset) { return (static_cast<uint32_t>(static_cast<unsigned char>(body[offset])) << 24) |
+      (static_cast<uint32_t>(static_cast<unsigned char>(body[offset + 1])) << 16) |
+      (static_cast<uint32_t>(static_cast<unsigned char>(body[offset + 2])) << 8) | static_cast<unsigned char>(body[offset + 3]); };
+  const auto width = read(16), height = read(20);
+  return (width == 1920 && height == 1080 && (resolution.empty() || resolution == "1080p")) ||
+         (width == 3840 && height == 2160 && (resolution.empty() || resolution == "4k"));
+}
+
+bool WallpaperService::ValidateMp4(const std::string& body) const {
+  return body.size() >= 12 && body.compare(4, 4, "ftyp") == 0;
+}
+
+std::vector<Display> WallpaperService::Resolve(const std::string& target) const {
+  const auto all = displays_.Enumerate();
+  if (target.empty() || target == "all") return all;
+  if (target == "main") {
+    for (const auto& display : all) if (display.isMain) return {display};
+    return {};
+  }
+  for (const auto& display : all) if (display.id == target) return {display};
+  return {};
+}
+
+std::wstring WallpaperService::ToWide(const std::string& value) {
+  if (value.empty()) return {};
+  const auto size = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, value.data(), static_cast<int>(value.size()), nullptr, 0);
+  std::wstring result(static_cast<size_t>(size), L'\0');
+  MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, value.data(), static_cast<int>(value.size()), result.data(), size);
+  return result;
+}
+
+std::string WallpaperService::ToUtf8(const std::wstring& value) {
+  if (value.empty()) return {};
+  const auto size = WideCharToMultiByte(CP_UTF8, 0, value.data(), static_cast<int>(value.size()), nullptr, 0, nullptr, nullptr);
+  std::string result(static_cast<size_t>(size), '\0');
+  WideCharToMultiByte(CP_UTF8, 0, value.data(), static_cast<int>(value.size()), result.data(), size, nullptr, nullptr);
+  return result;
+}
+
+}  // namespace focuslab::native

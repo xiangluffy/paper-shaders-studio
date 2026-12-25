@@ -1,0 +1,7 @@
+FocusLab Helper for Windows
+
+This unsigned native Win32 x64 helper uses no external runtime. Extract the
+zip and run FocusLabHelper.exe. It binds only to http://127.0.0.1:47321 and
+uses Windows DPAPI for pairing tokens. Pair from focuslab.cv and approve the
+native confirmation dialog. Windows may show SmartScreen for this unsigned
+test build; check the downloaded archive SHA256 first.
