@@ -65,6 +65,12 @@ int RunSelfTest() {
   ok &= Check(!IsAllowedOrigin("https://evil.example"), "reject foreign origin");
   HttpRequest health{"GET", "/health", {{"host", "127.0.0.1:47321"}}, {}};
   ok &= Check(service.Handle(health).status == 200, "health route");
+  ok &= Check(wallpaper.StatusJson(tokens).find("\"mode\"") != std::string::npos &&
+                  wallpaper.StatusJson(tokens).find("\"resolution\"") != std::string::npos &&
+                  wallpaper.StatusJson(tokens).find("\"presetTitle\"") != std::string::npos &&
+                  wallpaper.StatusJson(tokens).find("\"lastError\"") != std::string::npos,
+              "status includes assignment fields");
+  ok &= Check(health.headers["host"] == "127.0.0.1:47321", "exact helper host");
   HttpRequest pair{"POST", "/pair/request", {{"host", "127.0.0.1:47321"}, {"origin", "http://localhost:4173"}, {"content-type", "application/json"}}, "{}"};
   const auto pairResponse = service.Handle(pair);
   ok &= Check(pairResponse.status == 200, "pair request route");
