@@ -60,7 +60,7 @@ export function TopBar({
               }`}
             >
               {meta.label}{' '}
-              <span className={isActive ? 'text-white/90' : 'text-slate-400'}>
+              <span className={`max-[1100px]:hidden ${isActive ? 'text-white/90' : 'text-slate-400'}`}>
                 ({meta.count})
               </span>
             </button>
@@ -89,8 +89,8 @@ export function TopBar({
             }`}
           />
           <span>
-            收藏{' '}
-            <span className={viewMode === 'favorites' ? 'text-white/90' : 'text-slate-400'}>
+              收藏{' '}
+            <span className={`max-[1100px]:hidden ${viewMode === 'favorites' ? 'text-white/90' : 'text-slate-400'}`}>
               ({favoritesCount})
             </span>
           </span>

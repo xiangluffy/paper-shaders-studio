@@ -17,6 +17,12 @@ export interface HelperOperation {
 }
 
 export interface HelperPairing { pairingId: string; expiresAt: string; }
+export type HelperPairingState = 'pending' | 'approved' | 'denied' | 'expired';
+export interface HelperPairingStatus {
+  status: HelperPairingState;
+  token?: string;
+  expiresAt?: string;
+}
 export interface HelperMutationOptions {
   target?: string;
   signal?: AbortSignal;
@@ -180,15 +186,33 @@ export class HelperClient {
     return data;
   }
 
-  async completePairing(pairingId: string, code: string, signal?: AbortSignal): Promise<void> {
-    if (!/^\d{6}$/.test(code)) throw clientError('unauthorized', 'Enter the six-digit code shown by the desktop helper.');
-    const { data } = await this.request<{ token: string }>('/pair/complete', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ pairingId, code }), signal,
-    }, false);
-    if (!data || typeof data.token !== 'string' || data.token.length < 32 || /\s/.test(data.token)) {
-      throw clientError('protocol_version_unsupported', 'The desktop helper returned an invalid pairing token.');
+  /** Read a pending pairing challenge. An approved token is accepted once and persisted immediately. */
+  async pollPairingStatus(pairingId: string, signal?: AbortSignal): Promise<HelperPairingStatus> {
+    if (!pairingId || pairingId.length > 256) throw clientError('invalid_state', 'Invalid pairing request.');
+    const { data } = await this.request<HelperPairingStatus>(`/pair/status/${encodeURIComponent(pairingId)}`, { signal }, false, Math.min(this.timeoutMs, 4_000));
+    if (!data || !['pending', 'approved', 'denied', 'expired'].includes(data.status)) {
+      throw clientError('protocol_version_unsupported', 'The desktop helper returned an invalid pairing status.');
     }
-    this.saveToken(data.token);
+    if (data.status === 'approved') {
+      // The helper deliberately omits the token on every read after the one-time
+      // delivery. Keep the already persisted token and accept that terminal state.
+      if (data.token === undefined && this.token) return data;
+      if (typeof data.token !== 'string' || data.token.length < 32 || /\s/.test(data.token)) {
+        throw clientError('protocol_version_unsupported', 'The desktop helper returned an invalid pairing token.');
+      }
+      this.saveToken(data.token);
+    } else if (data.token !== undefined) {
+      throw clientError('protocol_version_unsupported', 'The desktop helper returned an unexpected pairing token.');
+    }
+    return data;
+  }
+
+  /** Invalidate a pending challenge when the browser leaves or the user cancels. */
+  async cancelPairing(pairingId: string, signal?: AbortSignal): Promise<void> {
+    if (!pairingId || pairingId.length > 256) return;
+    await this.request(`/pair/cancel/${encodeURIComponent(pairingId)}`, {
+      method: 'POST', signal,
+    }, false, Math.min(this.timeoutMs, 4_000));
   }
 
   private async mutationHeaders(options: HelperMutationOptions, contentType = 'application/json'): Promise<Headers> {
@@ -203,7 +227,7 @@ export class HelperClient {
 
   async revokePairing(options: HelperMutationOptions = {}): Promise<void> {
     const headers = await this.mutationHeaders(options);
-    await this.request('/pair/revoke', { method: 'POST', headers, body: '{}', signal: options.signal });
+    await this.request('/pair/revoke-all', { method: 'POST', headers, body: '{}', signal: options.signal });
     this.saveToken(null);
   }
 

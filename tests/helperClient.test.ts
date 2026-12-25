@@ -19,23 +19,38 @@ test('helper client rejects stale health and never probes the legacy 47891 port'
   assert.equal(urls.some((url) => url.includes('47891')), false);
 });
 
-test('pairing validates six digit code, stores token, and revoke clears the origin token', async () => {
+test('one-click pairing stores an approved token once and revoke clears it', async () => {
   const saved = storage();
-  let calls = 0;
-  const client = new HelperClient({ storage: saved, fetch: async (_url, init) => {
-    calls += 1;
-    if (calls === 1) return response({ ok: true, requestId: 'r1', data: { pairingId: 'pair_1', expiresAt: new Date(Date.now() + 120000).toISOString() } });
-    if (calls === 2) return response({ ok: true, requestId: 'r2', data: { token: 'a'.repeat(48) } });
-    return response({ ok: true, requestId: 'r3', data: {} });
+  let statusReads = 0;
+  const client = new HelperClient({ storage: saved, fetch: async (url) => {
+    const path = new URL(String(url)).pathname;
+    if (path === '/pair/request') return response({ ok: true, requestId: 'r1', data: { pairingId: 'pair_1', expiresAt: new Date(Date.now() + 120000).toISOString() } });
+    if (path === '/pair/status/pair_1') {
+      statusReads += 1;
+      return response({ ok: true, requestId: `r2-${statusReads}`, data: statusReads === 1 ? { status: 'approved', token: 'a'.repeat(48) } : { status: 'approved' } });
+    }
+    if (path === '/status') return response({ ok: true, requestId: 'r3', data: { protocol: '1.0', version: '1.0.0', platform: 'darwin', paired: true, state: 'idle', stateRevision: 1, displayTopologyRevision: 'topo_1', updatedAt: new Date().toISOString(), displays: [], activeOperation: null } });
+    return response({ ok: true, requestId: 'r4', data: {} });
   } });
   const pairing = await client.requestPairing();
-  await assert.rejects(client.completePairing(pairing.pairingId, '123'), /six-digit/);
-  await client.completePairing(pairing.pairingId, '123456');
+  const status = await client.pollPairingStatus(pairing.pairingId);
+  assert.equal(status.status, 'approved');
   assert.equal(client.paired, true);
   assert.equal(saved.map.size, 1);
+  assert.equal((await client.pollPairingStatus(pairing.pairingId)).status, 'approved');
   await client.revokePairing({ topologyRevision: 'topo_1' });
   assert.equal(client.paired, false);
   assert.equal(saved.map.size, 0);
+});
+
+test('pending pairing can be cancelled without an Authorization header', async () => {
+  const paths: string[] = [];
+  const client = new HelperClient({ storage: storage(), fetch: async (url, init) => {
+    paths.push(`${init?.method ?? 'GET'} ${new URL(String(url)).pathname}`);
+    return response({ ok: true, requestId: 'r', data: { status: 'denied' } });
+  } });
+  await client.cancelPairing('pair_cancel');
+  assert.deepEqual(paths, ['POST /pair/cancel/pair_cancel']);
 });
 
 test('upload rejects MIME and size before making a network request', async () => {

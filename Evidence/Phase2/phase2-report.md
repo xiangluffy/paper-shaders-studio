@@ -18,8 +18,8 @@ App: `release/FocusLab 壁纸小助手.app`. ZIP: `release/FocusLab-Wallpaper-He
 
 | Object | Bytes | SHA-256 |
 | --- | ---: | --- |
-| Final ZIP after Keychain nonblocking fix | 397585 | `87ecf45343894461f335855c71318152092d79d38f6a68406428529275fbd353` |
-| `release/FocusLab 壁纸小助手.app/Contents/MacOS/FocusLabHelper` | 1,099,776 | `84191727bd1f2b590536cf05f105c26259a795818a7a24d47597b99dc018593d` |
+| Final ZIP after private-file pairing migration | 405263 | `68418f8259bdedf8fc2e426c8180be84ba016c53e1a3e60770b84722cbc007dc` |
+| `release/FocusLab 壁纸小助手.app/Contents/MacOS/FocusLabHelper` | 1,115,184 | `62fca9d519f63a456abc62437553a1107877a61e392dc2d00ea6a180b7dbc82d` |
 
 `codesign --verify --strict --all-architectures` passed. Actual signature: **ad-hoc**, TeamIdentifier **not set**, not Developer ID signed and not notarized. Bundle includes `focuslab-helper` URL type, media import types, executable, resources and INSTALL. Mach-O string scan found zero personal absolute paths.
 
@@ -32,9 +32,9 @@ First use: move app to Applications and try opening it; if the developer cannot 
 | Check | Result |
 | --- | --- |
 | Production preview | `npm run build` and `npm run preview -- --host 127.0.0.1`, `http://127.0.0.1:4173/`; independent47321, no Vite private API. |
-| First pairing | Earlier authorized Chrome session discovered helper, native Allow revealed six-digit code, browser paired and rendered the actual target. No token captured. |
+| First pairing | Earlier authorized Chrome session used the superseded six-digit flow; this is retained only as historical evidence. The P0 one-click flow has no new GUI evidence yet. |
 | Browser download | Clicked Download Mac, accepted Chrome Save panel. Saved ZIP matched served bytes/SHA: 361056 bytes, `6588a40c031f8862e1c6e763b9ee9ec5f54bb3343de1080895b5780a4c0c5275`. This pre-playback-fix candidate is distinct from the final ZIP above. Missing Windows package was honestly disabled. |
-| Downloaded app restart | Unzipped and double-clicked full app in Finder; new process bound127.0.0.1:47321. Chrome reload returned connected using retained browser/Keychain pairing. This one upgrade succeeded; no universal Gatekeeper/ACL claim. |
+| Downloaded app restart | Unzipped and double-clicked full app in Finder; new process bound127.0.0.1:47321. Chrome reload returned connected using retained browser pairing. This predates the P0 private-file migration. This one upgrade succeeded; no universal Gatekeeper/ACL claim. |
 | Static1080p | Browser really applied1920×1080 PNG and displayed native completion. |
 | Static4K | Browser applied3840×2160 PNG; independent NSWorkspace read confirmed actual desktop URL changed to helper PNG. |
 | Dynamic1080p | Failed with “A playable H.264 video is required”; **not a playback pass**. Identical bytes were unplayable/zero tracks as `.part`, playable/one track as `.mp4`. Fixed afterward with typed private hard link and real regression. Final GUI playback pending. |
@@ -42,7 +42,7 @@ First use: move app to Applications and try opening it; if the developer cannot 
 
 Pending Mac: final package download/start,1080p+4K mounted playback/advancing time, pause/resume/stop, hot switch, browser closed while playing, menu synchronization/revoke/restart/re-pair, native port conflict and wake checks. GUI stays paused until a new window is agreed.
 
-Independent port-conflict regression subsequently passed without a GUI window: a test process exclusively bound127.0.0.1:47321; the final helper emitted `port_in_use` with that exact PID/process name, never restored media or created its menu, and exited. A fresh desktop snapshot remained identical to the original. Native startup now restores its model only after NWListener reports ready. Read-only `--diagnose --origin http://127.0.0.1:4173` uses the same Keychain bearer authentication and prints status/playback diagnostics without the token.
+Independent port-conflict regression subsequently passed without a GUI window: a test process exclusively bound127.0.0.1:47321; the final helper emitted `port_in_use` with that exact PID/process name, never restored media or created its menu, and exited. A fresh desktop snapshot remained identical to the original. Native startup now restores its model only after NWListener reports ready. Read-only `--diagnose --origin http://127.0.0.1:4173` uses the same private-file bearer authentication and prints status/playback diagnostics without the token.
 
 ## Windows Actions
 
@@ -90,7 +90,7 @@ No main merge, Release/pre-release, deployment, pack:share run, Obsidian write o
 
 ## Final browser downloads and review closure
 
-Independent Chrome159 headless, 1920×1080/DPR1, used actual mouse input on the preview download buttons and saved both real archives before the final Mac Keychain fix. That run downloaded the then-current Mac candidate (396111 bytes, SHA `0115ffdcbaeb1be6ae68970225e85b9a61b68e559bc0777805463a81cc0e7fa2`) and the unchanged Windows package (83938733 bytes, SHA `ddb3b2313e9fe48f048236a743425768e009b40900261c7187ac5647974877c2`). The final Mac ZIP after the fix is the 397585-byte artifact listed above; its local `unzip -t`, codesign verification, and manifest/hash checks passed, but a post-fix browser click remains pending the next GUI window. This proves browser download for the earlier candidate, not Mac desktop playback or Windows native runtime. Repeat with `node scripts/verify-helper-downloads.mjs` against the running static preview after the final package is served.
+Independent Chrome159 headless, 1920×1080/DPR1, used actual mouse input on the preview download buttons and saved both real archives before the final Mac Keychain fix. That run downloaded the then-current Mac candidate (396111 bytes, SHA `0115ffdcbaeb1be6ae68970225e85b9a61b68e559bc0777805463a81cc0e7fa2`) and the unchanged Windows package (83938733 bytes, SHA `ddb3b2313e9fe48f048236a743425768e009b40900261c7187ac5647974877c2`). The final Mac ZIP after the P0 migration is the 405263-byte artifact listed above. An independent Chrome headless run against the rebuilt static preview clicked both download buttons and verified the final Mac bytes/SHA and unchanged Windows bytes/SHA against the served manifest; full result is `.studio-runtime/helper-download-browser.json`. This proves browser download only, not Mac desktop playback or Windows native runtime.
 
 The independent source rereview closed R01–R20, including final R14 increment at6a8fa5b. Its source review does not replace the pending Mac dynamic/menu/restore window or Ace system tests.
 
@@ -98,13 +98,10 @@ The independent source rereview closed R01–R20, including final R14 increment 
 
 2026-12-25 approximately 13:30–13:38 Asia/Shanghai. The owner explicitly reopened the GUI window. I reread `desktop-window2-before.json` and `status-window2-before.json` before any action. Chrome loaded the local preview; the final app was launched from Finder and eventually listened on 127.0.0.1:47321 (PID8057), but repeated browser health requests timed out with zero response bytes. A `sample` stack captured the main thread blocked in `PairingStore.token(for:) → SecItemCopyMatching` while `HTTPConnection.consumeBody` synchronously waited on `finish(/health)`. The preview showed `helper_timeout`/“未检测到本机小助手”; no pairing, static write, dynamic operation, pause/resume/stop, menu revoke, re-pair or wake action was attempted after this failure. A direct read-only curl reproduced the same 3-second timeout. The exact helper PID was terminated and the preview/Finder test windows were closed. A fresh desktop snapshot then matched the saved window2-before JSON exactly: one display, URL match=true, optionsMatch=true, exact=true. Therefore every dynamic/menu item in window2 is **unmeasured due helper Keychain blocking**, and no desktop write occurred in this window.
 
-### Keychain blocking fix and reproducible health check
+### P0 private-file pairing migration and reproducible checks
 
-`PairingStore.copyMatching` now performs Keychain reads on a utility queue with a 750 ms timeout; `token(for:)` and `origin(for:)` use it with `kSecUseAuthenticationUIFail`. On this Mac, the same compiled source and no-desktop `--serve --no-restore` diagnostic now returns immediately:
+The P0 migration removes all macOS Security/Keychain APIs from source and package. Pairings are stored only in `~/Library/Application Support/PaperShadersStudio/pairing.json`; the parent directory is forced to mode 0700 and the file to mode 0600. Writes use a UUID temporary file, set its mode before an atomic replacement, and clean up the temporary path on success or failure. `revokeAll` removes only this helper's `pairing.json`, clears in-memory tokens and pending challenges, and does not touch other application data. Existing Keychain entries are neither read nor deleted; a local operator may inspect any old `cv.focuslab.helper.pairing.v1` item separately.
 
-```text
-HTTP/1.1 503 Error
-{"error":{"code":"helper_error","message":"Keychain access failed (OSStatus -25308). ...","retryable":true},"ok":false}
-```
+Pairing is now one-click on both platforms: `POST /pair/request` opens a native Allow/Deny prompt, `GET /pair/status/{pairingId}` reports pending/denied/expired or returns an approved token exactly once, and `POST /pair/cancel/{pairingId}` invalidates a pending request. The old six-digit `/pair/complete` path is no longer implemented. Swift compile and `--self-test` pass with file permission, restart, one-time token, denial, cancellation, and revoke coverage; Windows protocol/self-tests cover the same status transitions and DPAPI persistence. No GUI evidence for this new flow is claimed yet.
 
-This is a diagnosable Keychain/ACL state rather than a hung listener. Swift compile and `--self-test` pass, the app is re-signed ad-hoc, and the replacement ZIP is the SHA/size listed above. A fresh GUI window is required before claiming pairing or desktop playback; the prior window remains a recorded failure with exact restoration.
+The prior window-2 timeout remains historical evidence for the removed Keychain implementation. Its exact desktop restoration is unchanged. A fresh GUI window is required before claiming P0 pairing or desktop playback; protocol fixtures, curl, and headless tests do not replace that evidence.

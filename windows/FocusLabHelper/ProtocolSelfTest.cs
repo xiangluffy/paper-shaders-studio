@@ -33,18 +33,27 @@ internal static class ProtocolSelfTest
         {
             var tokenStore = new TokenStore(Path.Combine(directory, "pairing"));
             var pair = tokenStore.CreatePairing("http://localhost:4173");
-            if (!tokenStore.CompletePairing(pair.PairingId, pair.Code, "http://localhost:4173", out var token, out _)) return 12;
-            if (!tokenStore.Authenticate(token, "http://localhost:4173") || tokenStore.Authenticate(token, "http://localhost:4174")) return 13;
-            if (!new TokenStore(Path.Combine(directory, "pairing")).Authenticate(token, null)) return 14;
+            if (tokenStore.GetPairingStatus(pair.PairingId, "http://localhost:4173", out _, out _).Status != "pending") return 12;
+            if (!tokenStore.ApprovePairing(pair.PairingId, "http://localhost:4173", true)) return 13;
+            if (tokenStore.GetPairingStatus(pair.PairingId, "http://localhost:4173", out var token, out _).Status != "approved" || string.IsNullOrWhiteSpace(token)) return 14;
+            if (tokenStore.GetPairingStatus(pair.PairingId, "http://localhost:4173", out var repeated, out _).Status != "approved" || repeated is not null) return 15;
+            if (!tokenStore.Authenticate(token, "http://localhost:4173") || tokenStore.Authenticate(token, "http://localhost:4174")) return 16;
+            if (!new TokenStore(Path.Combine(directory, "pairing")).Authenticate(token, null)) return 16;
             tokenStore.Revoke();
-            if (new TokenStore(Path.Combine(directory, "pairing")).Authenticate(token, null)) return 15;
+            if (new TokenStore(Path.Combine(directory, "pairing")).Authenticate(token, null)) return 17;
+            var denied = tokenStore.CreatePairing("http://localhost:4173");
+            if (!tokenStore.ApprovePairing(denied.PairingId, "http://localhost:4173", false) ||
+                tokenStore.GetPairingStatus(denied.PairingId, "http://localhost:4173", out _, out _).Status != "denied") return 18;
+            var cancelled = tokenStore.CreatePairing("http://localhost:4173");
+            if (!tokenStore.CancelPairing(cancelled.PairingId, "http://localhost:4173") ||
+                tokenStore.GetPairingStatus(cancelled.PairingId, "http://localhost:4173", out _, out _).Status != "denied") return 19;
             using var input = new MemoryStream(new byte[17]); using var output = new MemoryStream();
-            try { WallpaperService.CopyWithLimitAsync(input, output, 16, CancellationToken.None).GetAwaiter().GetResult(); return 16; }
+            try { WallpaperService.CopyWithLimitAsync(input, output, 16, CancellationToken.None).GetAwaiter().GetResult(); return 18; }
             catch (WallpaperService.OperationException ex) when (ex.Code == "payload_too_large") { }
             var png = Path.Combine(directory, "valid.png");
             using (var bitmap = new System.Drawing.Bitmap(1920, 1080)) bitmap.Save(png, System.Drawing.Imaging.ImageFormat.Png);
             WallpaperService.ValidateMediaFile(png, "static", "1080p");
-            try { WallpaperService.ValidateMediaFile(png, "live", "1080p"); return 17; }
+            try { WallpaperService.ValidateMediaFile(png, "live", "1080p"); return 19; }
             catch (WallpaperService.OperationException ex) when (ex.Code == "invalid_media") { }
             var monitor = new DisplayService.DisplayMonitor(new DisplayInfo("fixture-a", "Fixture", 1920, 1080, 1, true), 0, 0, 1920, 1080);
             IReadOnlyList<DisplayService.DisplayMonitor> topology = new[] { monitor };
@@ -101,7 +110,7 @@ internal static class ProtocolSelfTest
                 !File.Exists(activeB) || !File.Exists(staticFallback)) return 29;
         }
         finally { Directory.Delete(directory, true); }
-        Console.WriteLine("FocusLab self-test passed: protocol, wake, DPAPI origin/restart/revoke, raw media, stream limit, cancel/busy, topology, control idempotency, media retention.");
+        Console.WriteLine("FocusLab self-test passed: protocol, wake, one-click pairing, one-time token, origin/restart/revoke, raw media, stream limit, cancel/busy, topology, control idempotency, media retention.");
         return 0;
     }
 

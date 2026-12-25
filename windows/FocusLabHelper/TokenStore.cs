@@ -10,6 +10,8 @@ internal sealed class TokenStore
 {
     private readonly object _gate = new();
     private PendingPair? _pending;
+    private string? _lastPairingId;
+    private string? _lastPairingStatus;
     private readonly string _directory;
     private readonly string _tokenPath;
 
@@ -57,51 +59,89 @@ internal sealed class TokenStore
         lock (_gate)
         {
             var id = "pair_" + Guid.NewGuid().ToString("N");
-            var code = RandomNumberGenerator.GetInt32(0, 1_000_000).ToString("D6");
-            var expires = DateTimeOffset.UtcNow.Add(Protocol.PairCodeTtl);
-            _pending = new PendingPair(id, code, expires, origin);
-            return new PairChallenge(id, code, expires);
+            var expires = DateTimeOffset.UtcNow.Add(Protocol.PairingTtl);
+            _pending = new PendingPair(id, expires, origin);
+            _lastPairingId = null; _lastPairingStatus = null;
+            return new PairChallenge(id, expires);
         }
     }
 
-    public bool CompletePairing(string pairingId, string code, string origin, out string token, out DateTimeOffset expiresAt)
+    public PairStatus GetPairingStatus(string pairingId, string origin, out string? token, out DateTimeOffset? expiresAt)
     {
         lock (_gate)
         {
-            token = string.Empty;
-            expiresAt = DateTimeOffset.UtcNow;
-            if (_pending is null || _pending.Origin != origin || _pending.ExpiresAt <= DateTimeOffset.UtcNow ||
-                !CryptographicOperations.FixedTimeEquals(
-                    Encoding.UTF8.GetBytes(_pending.PairingId), Encoding.UTF8.GetBytes(pairingId)) ||
-                !CryptographicOperations.FixedTimeEquals(
-                    Encoding.UTF8.GetBytes(_pending.Code), Encoding.UTF8.GetBytes(code)))
+            token = null; expiresAt = null;
+            if (_pending is null || !SecureEquals(_pending.PairingId, pairingId) || _pending.Origin != origin)
             {
-                _pending = null;
-                return false;
+                if (_lastPairingId == pairingId && _lastPairingStatus is not null)
+                    return new PairStatus(_lastPairingStatus, null, null);
+                return new PairStatus("expired", null, null);
             }
+            if (_pending.ExpiresAt <= DateTimeOffset.UtcNow) { RememberPairing(_pending.PairingId, "expired"); _pending = null; return new PairStatus("expired", null, null); }
+            if (!_pending.Approved) return new PairStatus("pending", null, _pending.ExpiresAt);
+            if (_pending.TokenDelivered) return new PairStatus("approved", null, _pending.ExpiresAt);
 
             token = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32));
             expiresAt = DateTimeOffset.UtcNow.AddYears(10);
             var tokens = ReadTokens(); tokens[origin] = token;
-            var encrypted = Dpapi.Protect(JsonSerializer.SerializeToUtf8Bytes(tokens));
-            Directory.CreateDirectory(_directory);
-            File.WriteAllBytes(_tokenPath, encrypted);
-            _pending = null;
+            WriteTokens(tokens);
+            _pending = _pending with { TokenDelivered = true, Token = null };
+            // The token is returned exactly once. Keep only a non-sensitive terminal marker.
+            RememberPairing(_pending.PairingId, "approved");
+            return new PairStatus("approved", token, expiresAt);
+        }
+    }
+
+    public bool ApprovePairing(string pairingId, string origin, bool approved)
+    {
+        lock (_gate)
+        {
+            if (_pending is null || !SecureEquals(_pending.PairingId, pairingId) || _pending.Origin != origin || _pending.ExpiresAt <= DateTimeOffset.UtcNow)
+            { if (_pending?.PairingId == pairingId) { RememberPairing(pairingId, "expired"); _pending = null; } return false; }
+            if (!approved) { RememberPairing(pairingId, "denied"); _pending = null; return true; }
+            _pending = _pending with { Approved = true };
             return true;
         }
+    }
+
+    public bool CancelPairing(string pairingId, string origin)
+    {
+        lock (_gate)
+        {
+            if (_pending is null || !_pending.PairingId.Equals(pairingId, StringComparison.Ordinal) || _pending.Origin != origin) return false;
+            RememberPairing(pairingId, "denied"); _pending = null; return true;
+        }
+    }
+
+    private static bool SecureEquals(string left, string right) => CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(left), Encoding.UTF8.GetBytes(right));
+
+    private void RememberPairing(string id, string status) { _lastPairingId = id; _lastPairingStatus = status; }
+
+    private void WriteTokens(Dictionary<string, string> tokens)
+    {
+        var encrypted = Dpapi.Protect(JsonSerializer.SerializeToUtf8Bytes(tokens));
+        Directory.CreateDirectory(_directory);
+        var temporary = _tokenPath + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try
+        {
+            File.WriteAllBytes(temporary, encrypted);
+            File.Move(temporary, _tokenPath, true);
+        }
+        finally { try { if (File.Exists(temporary)) File.Delete(temporary); } catch { } }
     }
 
     public void Revoke()
     {
         lock (_gate)
         {
-            _pending = null;
+            _pending = null; _lastPairingId = null; _lastPairingStatus = null;
             try { if (File.Exists(_tokenPath)) File.Delete(_tokenPath); } catch { /* best effort */ }
         }
     }
 
-    internal sealed record PairChallenge(string PairingId, string Code, DateTimeOffset ExpiresAt);
-    private sealed record PendingPair(string PairingId, string Code, DateTimeOffset ExpiresAt, string Origin);
+    internal sealed record PairChallenge(string PairingId, DateTimeOffset ExpiresAt);
+    internal sealed record PairStatus(string Status, string? Token, DateTimeOffset? ExpiresAt);
+    private sealed record PendingPair(string PairingId, DateTimeOffset ExpiresAt, string Origin, bool Approved = false, bool TokenDelivered = false, string? Token = null);
 
     private static class Dpapi
     {

@@ -5,7 +5,6 @@ import CoreMedia
 import Foundation
 import ImageIO
 import Network
-import Security
 import UniformTypeIdentifiers
 
 // Keep in sync with protocol/focuslab-helper-v1.json. No third-party runtime.
@@ -18,6 +17,7 @@ func appSupportDir() -> URL {
     let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
     let dir = base.appendingPathComponent("PaperShadersStudio", isDirectory: true)
     try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+    try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: dir.path)
     return dir
 }
 func privateDir(_ name: String) -> URL {
@@ -51,9 +51,9 @@ func validWakeURL(_ url: URL) -> Bool {
         ((url.host == nil || url.host == "") && url.path == "/wake")
 }
 func randomSecret(bytes: Int) throws -> String {
-    var data = Data(count: bytes)
-    let result = data.withUnsafeMutableBytes { SecRandomCopyBytes(kSecRandomDefault, bytes, $0.baseAddress!) }
-    guard result == errSecSuccess else { throw HelperFailure(code: "helper_error", message: "Secure randomness unavailable.", status: 500) }
+    guard bytes > 0 else { throw HelperFailure(code: "helper_error", message: "Secure randomness unavailable.", status: 500) }
+    var generator = SystemRandomNumberGenerator()
+    let data = Data((0..<bytes).map { _ in UInt8.random(in: 0...255, using: &generator) })
     return data.base64EncodedString().replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "=", with: "")
 }
 func secureEqual(_ a: String, _ b: String) -> Bool {
@@ -64,79 +64,71 @@ func secureEqual(_ a: String, _ b: String) -> Bool {
     return difference == 0
 }
 
-// Tokens are bound to an exact Origin and stored only in this device's Keychain.
+// Tokens are bound to an exact Origin and stored only in this user's private
+// application-support directory. The file is deliberately independent of any
+// OS credential prompt or access group so a downloaded helper can pair once.
 final class PairingStore {
     private var testTokens: [String: String]?
-    private(set) var lastReadError: OSStatus?
-    init(testTokens: [String: String]? = nil) { self.testTokens = testTokens }
-    private func query(_ origin: String) -> [String: Any] {
-        [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: "cv.focuslab.helper.pairing.v1",
-         kSecAttrAccount as String: origin, kSecAttrSynchronizable as String: false]
+    private var tokens: [String: String]
+    private let fileURL: URL
+    private(set) var lastReadError: String?
+    convenience init(testTokens: [String: String]? = nil) { self.init(testTokens: testTokens, fileURL: appSupportDir().appendingPathComponent("pairing.json")) }
+    init(testTokens: [String: String]?, fileURL: URL) {
+        self.testTokens = testTokens; self.fileURL = fileURL
+        self.tokens = testTokens ?? [:]
+        if testTokens == nil { load() }
     }
-    private func copyMatching(_ query: [String: Any], timeout: TimeInterval = 0.75) -> (OSStatus, CFTypeRef?) {
-        let semaphore = DispatchSemaphore(value: 0)
-        var status: OSStatus = errSecInteractionNotAllowed
-        var result: CFTypeRef?
-        DispatchQueue.global(qos: .utility).async {
-            status = SecItemCopyMatching(query as CFDictionary, &result)
-            semaphore.signal()
+    private func load() {
+        do {
+            guard FileManager.default.fileExists(atPath: fileURL.path) else { return }
+            let values = try fileURL.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
+            guard values.isRegularFile == true, values.isSymbolicLink != true else { throw HelperFailure(code: "helper_error", message: "Pairing data is not a regular private file.", status: 503, retryable: true) }
+            try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: fileURL.path)
+            let data = try Data(contentsOf: fileURL)
+            let decoded = try JSONDecoder().decode([String: String].self, from: data)
+            tokens = decoded; lastReadError = nil
+        } catch { lastReadError = "Could not read pairing data." }
+    }
+    private func persist() throws {
+        let parent = fileURL.deletingLastPathComponent()
+        try FileManager.default.createDirectory(at: parent, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: parent.path)
+        let temp = parent.appendingPathComponent(".pairing-\(UUID().uuidString).tmp")
+        defer { try? FileManager.default.removeItem(at: temp) }
+        let data = try JSONEncoder().encode(tokens)
+        try data.write(to: temp, options: .atomic)
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: temp.path)
+        if FileManager.default.fileExists(atPath: fileURL.path) {
+            _ = try FileManager.default.replaceItemAt(fileURL, withItemAt: temp)
+        } else {
+            try FileManager.default.moveItem(at: temp, to: fileURL)
         }
-        guard semaphore.wait(timeout: .now() + timeout) == .success else {
-            lastReadError = errSecInteractionNotAllowed
-            return (errSecInteractionNotAllowed, nil)
-        }
-        return (status, result)
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: fileURL.path)
+        lastReadError = nil
     }
     func token(for origin: String) -> String? {
-        if let tokens = testTokens { return tokens[origin] }
-        var q = query(origin); q[kSecReturnData as String] = true; q[kSecMatchLimit as String] = kSecMatchLimitOne
-        // Health/status run on the main AppKit queue. Never allow a Keychain ACL
-        // prompt to block that queue; report the OSStatus and let the browser re-pair.
-        q[kSecUseAuthenticationUI as String] = kSecUseAuthenticationUIFail
-        let (status, result) = copyMatching(q)
-        lastReadError = status == errSecSuccess || status == errSecItemNotFound ? nil : status
-        guard status == errSecSuccess, let data = result as? Data else { return nil }
-        return String(data: data, encoding: .utf8)
+        return (testTokens ?? tokens)[origin]
     }
     func origin(for authorization: String) -> String? {
-        if let tokens = testTokens { return tokens.first(where: { secureEqual(authorization, "Bearer \($0.value)") })?.key }
-        var q: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: "cv.focuslab.helper.pairing.v1", kSecAttrSynchronizable as String: false,
-            kSecReturnAttributes as String: true, kSecReturnData as String: true,
-            kSecMatchLimit as String: kSecMatchLimitAll]
-        q[kSecUseAuthenticationUI as String] = kSecUseAuthenticationUIFail
-        let (status, result) = copyMatching(q)
-        guard status == errSecSuccess,
-              let entries = result as? [[String: Any]] else { return nil }
-        for item in entries {
-            if let data = item[kSecValueData as String] as? Data, let token = String(data: data, encoding: .utf8),
-               let origin = item[kSecAttrAccount as String] as? String, secureEqual(authorization, "Bearer \(token)") { return origin }
-        }
-        return nil
+        return (testTokens ?? tokens).first(where: { secureEqual(authorization, "Bearer \($0.value)") })?.key
     }
     func save(_ token: String, origin: String) throws {
         if testTokens != nil { testTokens?[origin] = token; return }
-        let q = query(origin), update = [kSecValueData as String: Data(token.utf8)]
-        let result = SecItemUpdate(q as CFDictionary, update as CFDictionary)
-        if result == errSecItemNotFound {
-            var item = q; item[kSecValueData as String] = Data(token.utf8)
-            item[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
-            guard SecItemAdd(item as CFDictionary, nil) == errSecSuccess else { throw HelperFailure(code: "helper_error", message: "Could not save pairing in Keychain.", status: 500) }
-        } else if result != errSecSuccess { throw HelperFailure(code: "helper_error", message: "Could not update pairing in Keychain.", status: 500) }
+        let old = tokens[origin]; tokens[origin] = token
+        do { try persist() } catch { if let old { tokens[origin] = old } else { tokens.removeValue(forKey: origin) }; throw HelperFailure(code: "helper_error", message: "Could not save pairing data.", status: 500, retryable: true) }
     }
     func revoke(_ origin: String) throws {
         if testTokens != nil { testTokens?.removeValue(forKey: origin); return }
-        let result = SecItemDelete(query(origin) as CFDictionary)
-        guard result == errSecSuccess || result == errSecItemNotFound else { throw HelperFailure(code: "helper_error", message: "Could not revoke pairing in Keychain.", status: 500) }
+        let old = tokens.removeValue(forKey: origin)
+        do { try persist() } catch { if let old { tokens[origin] = old }; throw HelperFailure(code: "helper_error", message: "Could not revoke pairing data.", status: 500, retryable: true) }
     }
     func revokeAll() throws {
         if testTokens != nil { testTokens?.removeAll(); return }
-        let result = SecItemDelete([kSecClass as String: kSecClassGenericPassword,
-                                    kSecAttrService as String: "cv.focuslab.helper.pairing.v1",
-                                    kSecAttrSynchronizable as String: false] as CFDictionary)
-        guard result == errSecSuccess || result == errSecItemNotFound else {
-            throw HelperFailure(code: "helper_error", message: "Could not revoke pairings in Keychain.", status: 500)
-        }
+        let old = tokens; tokens.removeAll()
+        do {
+            if FileManager.default.fileExists(atPath: fileURL.path) { try FileManager.default.removeItem(at: fileURL) }
+            lastReadError = nil
+        } catch { tokens = old; throw HelperFailure(code: "helper_error", message: "Could not revoke pairing data.", status: 500, retryable: true) }
     }
 }
 func displayID(_ screen: NSScreen) -> String { String((screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value ?? 0) }
@@ -389,16 +381,9 @@ final class HelperHTTPServer {
 }
 
 final class PairingChallenge {
-    let id = UUID().uuidString, origin: String, code: String, expires = Date().addingTimeInterval(120)
-    var approved = false, attempts = 0
-    init(origin: String) throws {
-        self.origin = origin
-        var random: UInt32 = 0
-        repeat {
-            guard SecRandomCopyBytes(kSecRandomDefault, MemoryLayout<UInt32>.size, &random) == errSecSuccess else { throw HelperFailure(code: "helper_error", message: "Secure randomness unavailable.", status: 500) }
-        } while random >= UInt32.max - UInt32.max % 1_000_000
-        code = String(format: "%06u", random % 1_000_000)
-    }
+    let id = UUID().uuidString, origin: String, expires = Date().addingTimeInterval(120)
+    var status = "pending", token: String?, error: HelperFailure?
+    init(origin: String) { self.origin = origin }
 }
 
 final class WallpaperDaemonDelegate: NSObject, NSApplicationDelegate {
@@ -430,6 +415,8 @@ final class WallpaperDaemonDelegate: NSObject, NSApplicationDelegate {
         if CommandLine.arguments.contains("--daemon") { legacyReload() }; changed()
     }
     func applicationWillTerminate(_ notification: Notification) {
+        if let pending = challenge, pending.status == "pending" { pending.status = "denied" }
+        clearPairing()
         server.stop(); for slot in slots.values { slot.tearDown() }
         for op in operations.values where !op.terminal { if let file = op.file { try? FileManager.default.removeItem(at: file) } }
         let url = appSupportDir().appendingPathComponent("daemon.pid")
@@ -552,9 +539,12 @@ final class WallpaperDaemonDelegate: NSObject, NSApplicationDelegate {
             if let protocolHeader = request.headers["x-focuslab-protocol"], Int(protocolHeader.split(separator: ".", omittingEmptySubsequences: false).first ?? "") != 1 {
                 throw HelperFailure(code: "protocol_version_unsupported", message: "Protocol major version 1 is required.", status: 426)
             }
-            if (request.method == "GET" && request.path == "/health") || (request.method == "POST" && ["/pair/request", "/pair/complete"].contains(request.path)) {
+            let pairStatus = request.method == "GET" && request.path.hasPrefix("/pair/status/")
+            let pairCancel = request.method == "POST" && request.path.hasPrefix("/pair/cancel/")
+            if (request.method == "GET" && request.path == "/health") || pairStatus || request.method == "POST" && request.path == "/pair/request" {
                 guard request.length <= 8 * 1024 else { throw HelperFailure(code: "payload_too_large", message: "Pairing request is too large.", status: 413) }; return .receive(nil)
             }
+            if pairCancel { guard request.length <= 8 * 1024 else { throw HelperFailure(code: "payload_too_large", message: "Pairing cancel request is too large.", status: 413) }; return .receive(nil) }
             try authenticate(request); if request.method == "GET" { return .receive(nil) }
             try mutationCheck(request)
             if let kind = ["/wallpaper/static": "static", "/wallpaper/live": "live", "/wallpaper/fallback-frame": "fallback-frame"][request.path] {
@@ -582,11 +572,12 @@ final class WallpaperDaemonDelegate: NSObject, NSApplicationDelegate {
         do {
             if request.method == "GET", request.path == "/health" {
                 let paired = credentials.token(for: request.origin) != nil
-                if let code = credentials.lastReadError { throw HelperFailure(code: "helper_error", message: "Keychain access failed (OSStatus \(code)). Open the helper locally or revoke and pair again.", status: 503, retryable: true) }
+                if credentials.lastReadError != nil { throw HelperFailure(code: "helper_error", message: "Pairing data could not be read. Check the helper's private application data and retry.", status: 503, retryable: true) }
                 return HTTPReply(data: ["ok": true, "protocol": helperProtocol, "version": helperVersion, "platform": "darwin", "paired": paired])
             }
             if request.method == "POST", request.path == "/pair/request" { return try requestPairing(request, body: body) }
-            if request.method == "POST", request.path == "/pair/complete" { return try completePairing(request, body: body) }
+            if request.method == "GET", request.path.hasPrefix("/pair/status/") { return try pairingStatus(request) }
+            if request.method == "POST", request.path.hasPrefix("/pair/cancel/") { return try cancelPairing(request) }
             try authenticate(request)
             if request.method == "GET", request.path == "/status" { return HTTPReply(data: status(origin: request.origin)) }
             if request.method == "GET", request.path.hasPrefix("/operations/") {
@@ -600,6 +591,11 @@ final class WallpaperDaemonDelegate: NSObject, NSApplicationDelegate {
             if request.path == "/pair/revoke", request.method == "POST" {
                 if let id = activeID, let op = operations[id], op.origin == request.origin { abandon(op, failure: nil) }
                 try credentials.revoke(request.origin); changed(); return HTTPReply(data: ["revoked": true])
+            }
+            if request.path == "/pair/revoke-all", request.method == "POST" {
+                try credentials.revokeAll(); clearPairing()
+                if let id = activeID, let operation = operations[id], !operation.terminal { abandon(operation, failure: nil) }
+                changed(); return HTTPReply(data: ["revoked": true])
             }
             if request.path.hasPrefix("/operations/"), request.path.hasSuffix("/cancel"), request.method == "POST" {
                 let id = String(request.path.dropFirst("/operations/".count).dropLast("/cancel".count))
@@ -742,31 +738,50 @@ final class WallpaperDaemonDelegate: NSObject, NSApplicationDelegate {
     }
     private func requestPairing(_ request: HTTPRequest, body: Data) throws -> HTTPReply {
         _ = try parseBody(body)
-        if let challenge = challenge, challenge.expires > Date() { throw HelperFailure(code: "busy", message: "A native pairing request is already open.", status: 409, retryable: true) }
-        closePairing(); let challenge = try PairingChallenge(origin: request.origin); self.challenge = challenge
+        if let challenge = challenge, challenge.status == "pending", challenge.expires > Date() { throw HelperFailure(code: "busy", message: "A native pairing request is already open.", status: 409, retryable: true) }
+        clearPairing(); let challenge = PairingChallenge(origin: request.origin); self.challenge = challenge
         let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 460, height: 240), styleMask: [.titled], backing: .buffered, defer: false)
         panel.title = "Pair FocusLab Helper"; panel.isReleasedWhenClosed = false; panel.level = .floating
-        let label = NSTextField(wrappingLabelWithString: "Allow this client to control your wallpaper?\n\n\(request.origin.isEmpty ? "Native application (no browser Origin)" : request.origin)\n\nConfirm below to reveal your six-digit pairing code.")
+        panel.standardWindowButton(.closeButton)?.target = self; panel.standardWindowButton(.closeButton)?.action = #selector(denyPairing)
+        let label = NSTextField(wrappingLabelWithString: "Allow this client to control your wallpaper?\n\n\(request.origin.isEmpty ? "Native application (no browser Origin)" : request.origin)\n\nClick Allow to pair this browser.")
         label.frame = NSRect(x: 24, y: 78, width: 412, height: 140); panel.contentView?.addSubview(label); pairingLabel = label
         let deny = NSButton(title: "Deny", target: self, action: #selector(denyPairing)); deny.frame = NSRect(x: 242, y: 24, width: 88, height: 32); panel.contentView?.addSubview(deny)
         let allow = NSButton(title: "Allow", target: self, action: #selector(allowPairing)); allow.frame = NSRect(x: 336, y: 24, width: 100, height: 32); panel.contentView?.addSubview(allow)
         pairingPanel = panel; panel.center(); panel.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true)
-        challengeTimer = Timer.scheduledTimer(withTimeInterval: 120, repeats: false) { [weak self] _ in self?.closePairing() }
+        challengeTimer = Timer.scheduledTimer(withTimeInterval: 120, repeats: false) { [weak self] _ in
+            guard let self = self, let challenge = self.challenge, challenge.status == "pending" else { return }
+            challenge.status = "expired"; self.dismissPairingUI()
+        }
         return HTTPReply(data: ["pairingId": challenge.id, "expiresAt": ISO8601DateFormatter().string(from: challenge.expires)])
     }
     @objc private func allowPairing() {
-        guard let challenge = challenge, challenge.expires > Date() else { closePairing(); return }; challenge.approved = true
-        pairingLabel?.stringValue = "\(challenge.origin)\n\nPairing code: \(challenge.code)\n\nEnter this code on the website before the pairing request expires."
+        guard let challenge = challenge, challenge.status == "pending", challenge.expires > Date() else { return }
+        do { challenge.token = try randomSecret(bytes: 32); challenge.status = "approved"; pairingLabel?.stringValue = "\(challenge.origin)\n\nPairing allowed. Return to the browser to finish connecting."; dismissPairingUI() }
+        catch let failure as HelperFailure { challenge.error = failure; challenge.status = "error"; dismissPairingUI() }
+        catch { challenge.error = HelperFailure(code: "helper_error", message: "Could not create a pairing token.", status: 500, retryable: true); challenge.status = "error"; dismissPairingUI() }
     }
-    @objc private func denyPairing() { closePairing() }
-    private func closePairing() { challengeTimer?.invalidate(); challengeTimer = nil; challenge = nil; pairingPanel?.orderOut(nil); pairingPanel?.close(); pairingPanel = nil; pairingLabel = nil }
-    private func completePairing(_ request: HTTPRequest, body: Data) throws -> HTTPReply {
-        let json = try parseBody(body)
-        guard let challenge = challenge, challenge.origin == request.origin, challenge.expires > Date(), challenge.approved,
-              json["pairingId"] as? String == challenge.id, let code = json["code"] as? String else { throw HelperFailure(code: "unauthorized", message: "Approve the native pairing request and enter its code.", status: 401) }
-        challenge.attempts += 1
-        guard code.count == 6, secureEqual(code, challenge.code) else { if challenge.attempts >= 5 { closePairing() }; throw HelperFailure(code: "unauthorized", message: "Pairing code is invalid or expired.", status: 401) }
-        let token = try randomSecret(bytes: 32); try credentials.save(token, origin: request.origin); closePairing(); changed(); return HTTPReply(data: ["token": token])
+    @objc private func denyPairing() { if let challenge { challenge.status = "denied" }; dismissPairingUI() }
+    private func dismissPairingUI() {
+        challengeTimer?.invalidate(); challengeTimer = nil; pairingPanel?.orderOut(nil); pairingPanel?.close(); pairingPanel = nil; pairingLabel = nil
+    }
+    private func clearPairing() { dismissPairingUI(); challenge = nil }
+    private func pairingStatus(_ request: HTTPRequest) throws -> HTTPReply {
+        let id = String(request.path.dropFirst("/pair/status/".count))
+        guard let challenge = challenge, challenge.id == id, challenge.origin == request.origin else { throw HelperFailure(code: "invalid_state", message: "Pairing request was not found.", status: 404) }
+        if challenge.status == "pending" && challenge.expires <= Date() { challenge.status = "expired"; dismissPairingUI() }
+        if challenge.status == "approved", let token = challenge.token {
+            try credentials.save(token, origin: challenge.origin); challenge.token = nil; challenge.status = "consumed"; dismissPairingUI()
+            changed(); return HTTPReply(data: ["status": "approved", "token": token])
+        }
+        if let error = challenge.error { throw error }
+        if challenge.status == "consumed" { return HTTPReply(data: ["status": "approved"]) }
+        return HTTPReply(data: ["status": challenge.status])
+    }
+    private func cancelPairing(_ request: HTTPRequest) throws -> HTTPReply {
+        let id = String(request.path.dropFirst("/pair/cancel/".count))
+        guard let challenge = challenge, challenge.id == id, challenge.origin == request.origin else { throw HelperFailure(code: "invalid_state", message: "Pairing request was not found.", status: 404) }
+        if challenge.status == "pending" { challenge.status = "denied"; dismissPairingUI() }
+        clearPairing(); return HTTPReply(data: ["status": "cancelled"])
     }
     private func setupMenu() {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
@@ -821,7 +836,7 @@ final class WallpaperDaemonDelegate: NSObject, NSApplicationDelegate {
     @objc private func menuStop() { try? control("stop", target: "all") }
     @objc private func menuRevokeAll() {
         do {
-            try credentials.revokeAll(); closePairing()
+            try credentials.revokeAll(); clearPairing()
             if let id = activeID, let operation = operations[id], !operation.terminal { abandon(operation, failure: nil) }
             changed()
         }
@@ -876,6 +891,29 @@ final class WallpaperDaemonDelegate: NSObject, NSApplicationDelegate {
             precondition(app.assignments["self-test"]?.paused == paused && app.stateRevision == 0)
         }
         NotificationCenter.default.removeObserver(app); DistributedNotificationCenter.default().removeObserver(app)
+
+        // One-click pairing: approval is polled without a bearer, and the token
+        // is returned exactly once. A second poll cannot recover it.
+        let pairingApp = WallpaperDaemonDelegate(credentials: PairingStore(testTokens: [:]))
+        let pairing = PairingChallenge(origin: "http://localhost:5173"); pairing.status = "approved"; pairing.token = String(repeating: "p", count: 64); pairingApp.challenge = pairing
+        let statusRequest = HTTPRequest(method: "GET", path: "/pair/status/\(pairing.id)", query: [:], headers: ["origin": pairing.origin], length: 0)
+        let first = try! pairingApp.pairingStatus(statusRequest)
+        precondition((first.data as? [String: Any])?["status"] as? String == "approved" && (first.data as? [String: Any])?["token"] as? String == String(repeating: "p", count: 64))
+        let second = try! pairingApp.pairingStatus(statusRequest)
+        precondition((second.data as? [String: Any])?["status"] as? String == "approved" && (second.data as? [String: Any])?["token"] == nil, "Pairing token was returned more than once")
+
+        // Private file persistence is atomic and leaves no world/group access.
+        let testDir = FileManager.default.temporaryDirectory.appendingPathComponent("focuslab-pairing-\(UUID().uuidString)")
+        let testFile = testDir.appendingPathComponent("pairing.json")
+        let fileStore = PairingStore(testTokens: nil, fileURL: testFile)
+        try! fileStore.save("persisted-token", origin: "http://localhost:5173")
+        let dirMode = (try? FileManager.default.attributesOfItem(atPath: testDir.path)[.posixPermissions] as? NSNumber)?.uint16Value
+        let fileMode = (try? FileManager.default.attributesOfItem(atPath: testFile.path)[.posixPermissions] as? NSNumber)?.uint16Value
+        precondition(dirMode == 0o700 && fileMode == 0o600)
+        let restored = PairingStore(testTokens: nil, fileURL: testFile)
+        precondition(restored.token(for: "http://localhost:5173") == "persisted-token")
+        try! restored.revokeAll(); precondition(restored.token(for: "http://localhost:5173") == nil && !FileManager.default.fileExists(atPath: testFile.path))
+        try? FileManager.default.removeItem(at: testDir)
     }
 }
 
@@ -979,7 +1017,7 @@ switch command {
 case "--self-test": selfTest()
 case "--list-displays": printJSON(displayInfos())
 case "--diagnose":
-    // Read-only local diagnostic uses the same origin-bound Keychain credential and
+    // Read-only local diagnostic uses the same origin-bound private-file credential and
     // authenticated protocol as the website. The credential is never printed.
     let origin = argument("--origin") ?? "http://127.0.0.1:4173"
     guard allowedOrigin(origin), let token = PairingStore().token(for: origin) else {

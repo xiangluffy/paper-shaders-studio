@@ -11,8 +11,7 @@ internal static class Protocol
     public const string Host = "127.0.0.1";
     public const int Port = 47321;
     public const long LiveMaxBytes = 262_144_000;
-    public const int PairCodeDigits = 6;
-    public static readonly TimeSpan PairCodeTtl = TimeSpan.FromSeconds(120);
+    public static readonly TimeSpan PairingTtl = TimeSpan.FromSeconds(120);
     public static readonly string[] AllowedOrigins =
     ["https://focuslab.cv", "https://www.focuslab.cv"];
     public static readonly HashSet<string> States =
@@ -101,7 +100,7 @@ internal sealed record StatusData(
     string? ActiveOperation);
 
 internal sealed record PairRequestData(string PairingId, DateTimeOffset ExpiresAt);
-internal sealed record PairCompleteData(string Token, DateTimeOffset ExpiresAt);
+internal sealed record PairStatusData(string Status, string? Token = null, DateTimeOffset? ExpiresAt = null);
 internal sealed record OperationData(
     string Id,
     string Kind,
@@ -112,7 +111,6 @@ internal sealed record OperationData(
     string? DisplayTopologyRevision = null);
 
 internal sealed record PairRequestBody(string? ClientName = null);
-internal sealed record PairCompleteBody(string? PairingId = null, string? Code = null);
 internal sealed record WallpaperBody(
     string? DisplayId = null,
     string? Target = null,

@@ -46,11 +46,14 @@ internal sealed class HelperTray : IDisposable
         _timer.Dispose(); _icon.Visible = false; _icon.Dispose(); menu.Dispose(); _form.Dispose();
     }
 
-    public void ShowPairing(string origin, string code)
+    public void ShowPairing(string origin, Action<bool> decision)
     {
-        _form?.BeginInvoke(new Action(() => Forms.MessageBox.Show(
-            $"仅当你正在此网站请求配对时输入以下六位码：\n\n{origin}\n\n{code}\n\n有效期 120 秒。拒绝时关闭此窗口即可。",
-            "FocusLab 本机配对", Forms.MessageBoxButtons.OK, Forms.MessageBoxIcon.Information)));
+        _form?.BeginInvoke(new Action(() =>
+        {
+            var result = Forms.MessageBox.Show($"允许 {origin} 控制你的本机壁纸吗？\n\n仅在你刚刚从该网站发起配对时选择“是”。",
+                "FocusLab 本机配对", Forms.MessageBoxButtons.YesNo, Forms.MessageBoxIcon.Question);
+            decision(result == Forms.DialogResult.Yes);
+        }));
     }
 
     private void ManualControl(string action)

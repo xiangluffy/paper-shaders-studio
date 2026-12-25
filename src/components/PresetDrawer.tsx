@@ -202,7 +202,7 @@ export function PresetDrawer({
     <>
       <div
         aria-hidden="true"
-        onClick={() => {
+        onPointerDown={() => {
           onClose();
         }}
         className="fixed inset-0 z-30 bg-transparent"
@@ -211,7 +211,7 @@ export function PresetDrawer({
       <section
         role="dialog"
         aria-label="预设快选抽屉"
-        className="studio-glass-drawer fixed bottom-[104px] left-1/2 z-40 flex max-h-[64vh] w-[min(780px,calc(100vw-32px))] -translate-x-1/2 flex-col overflow-hidden rounded-2xl text-slate-100"
+        className="studio-glass-drawer animate-[helperGuideIn_150ms_cubic-bezier(0.16,1,0.3,1)] fixed bottom-[104px] left-1/2 z-40 flex max-h-[64vh] w-[min(780px,calc(100vw-32px))] -translate-x-1/2 flex-col overflow-hidden rounded-2xl text-slate-100"
       >
         {/* Top bar: tabs + search + reset-all + close */}
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.08] px-3.5 py-2.5">

@@ -58,10 +58,9 @@ interface ExportPopoverProps {
   onCancelMacLive: () => void;
   onMacControl: (action: 'pause' | 'resume' | 'stop') => void;
   onPairHelper?: () => void;
+  onCancelPairHelper?: () => void;
   onWakeHelper?: () => void;
   onRefreshHelper?: () => void;
-  customDurationSec?: number | null;
-  onChangeDuration?: (seconds: number | null) => void;
   onOpenLumenNativeExport: () => void;
 }
 
@@ -97,10 +96,9 @@ export function ExportPopover({
   onCancelMacLive,
   onMacControl,
   onPairHelper,
+  onCancelPairHelper,
   onWakeHelper,
   onRefreshHelper,
-  customDurationSec = null,
-  onChangeDuration,
   onOpenLumenNativeExport,
 }: ExportPopoverProps) {
   const macSupported = shouldShowMacWallpaperTab(macosStatus);
@@ -248,8 +246,15 @@ export function ExportPopover({
         <div
           role="dialog"
           aria-label={macSupported ? '壁纸与导出面板' : '导出 16:9 壁纸素材'}
-          className="studio-glass-popover mt-2.5 w-[316px] rounded-2xl p-4 text-slate-100"
+          className="studio-glass-popover animate-[helperGuideIn_150ms_cubic-bezier(0.16,1,0.3,1)] mt-2.5 w-[316px] rounded-2xl p-4 text-slate-100"
         >
+          <div className="mb-2 flex items-center justify-between gap-2">
+            <span className="text-[12px] font-medium text-slate-200">壁纸与导出</span>
+            <button type="button" onClick={onToggleOpen} disabled={isBusy} aria-label="关闭壁纸与导出面板" title="关闭 (Esc)" className="flex h-6 w-6 items-center justify-center rounded-full text-slate-400 transition hover:bg-white/[0.08] hover:text-white disabled:opacity-40"><X className="h-3.5 w-3.5" /></button>
+          </div>
+          <div className="mb-2 flex justify-end">
+            <button type="button" aria-label="关闭导出面板" onClick={onToggleOpen} className="rounded-full p-1 text-slate-400 hover:bg-white/10 hover:text-white">×</button>
+          </div>
           {/* Top segmented mode switcher on macOS, or classic header on non-macOS */}
           {macSupported ? (
             <div
@@ -385,16 +390,16 @@ export function ExportPopover({
                     未配对本机小助手
                   </div>
                   <p className="mt-1.5 text-[11px] leading-relaxed text-slate-300">
-                    点击配对后，在小助手确认窗口输入 6 位配对码。令牌仅保存于当前站点的本地存储。
+                    点击配对后，请在弹出的小助手窗口中点击“允许”。令牌仅保存于当前站点的本地存储。
                   </p>
                   <button
                     type="button"
-                    disabled={isPairingHelper}
-                    onClick={onPairHelper}
+                    disabled={!isPairingHelper && !onPairHelper}
+                    onClick={isPairingHelper ? onCancelPairHelper : onPairHelper}
                     className="mt-2 flex w-full items-center justify-center gap-1.5 rounded-full bg-[#4F8FFF] py-2 text-[12px] font-semibold text-white disabled:opacity-50"
                   >
-                    {isPairingHelper ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Check className="h-3.5 w-3.5" />}
-                    {isPairingHelper ? '等待配对确认…' : '配对本机小助手'}
+                    {isPairingHelper ? <X className="h-3.5 w-3.5" /> : <Check className="h-3.5 w-3.5" />}
+                    {isPairingHelper ? '取消等待' : '配对本机小助手'}
                   </button>
                   <button
                     type="button"
@@ -562,13 +567,6 @@ export function ExportPopover({
             </>
           ) : (
             <>
-              <label className="mt-3 flex items-center justify-between gap-2 text-[11px] text-slate-300">
-                导出时长
-                <select aria-label="导出时长模式" disabled={isBusy} value={customDurationSec === null ? 'auto' : 'custom'} onChange={(e) => onChangeDuration?.(e.target.value === 'auto' ? null : 10)} className="rounded border border-white/10 bg-slate-900 px-2 py-1">
-                  <option value="auto">自动完整一圈</option><option value="custom">自定义 3–60 秒</option>
-                </select>
-              </label>
-              {customDurationSec !== null && <label className="mt-2 flex items-center justify-between text-[11px] text-slate-300">秒数<input aria-label="自定义导出秒数" type="number" min={3} max={60} step={1} value={customDurationSec} disabled={isBusy} onChange={(e) => { const value = Number(e.target.value); if (Number.isFinite(value)) onChangeDuration?.(Math.max(3, Math.min(60, value))); }} className="w-20 rounded border border-white/10 bg-slate-900 px-2 py-1 tabular-nums" /></label>}
               <div className="mt-3 rounded-xl border border-white/[0.08] bg-white/[0.03] px-3 py-2 text-[11.5px] text-slate-300">
                 <div className="font-mono-num flex items-center justify-between gap-2">
                   <span className="text-slate-200">

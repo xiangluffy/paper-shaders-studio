@@ -9,7 +9,7 @@
     "http://127.0.0.1:<port>",
     "http://localhost:<port>"
   ],
-  "unauthenticated": ["GET /health", "POST /pair/request", "POST /pair/complete"],
+  "unauthenticated": ["GET /health", "POST /pair/request", "GET /pair/status/{pairingId}", "POST /pair/cancel/{pairingId}"],
   "headers": {
     "protocol": "X-FocusLab-Protocol",
     "authorization": "Authorization: Bearer <token>",
@@ -22,14 +22,15 @@
   "errors": [
     "unauthorized", "origin_forbidden", "invalid_host", "protocol_version_unsupported",
     "busy", "invalid_state", "invalid_media", "payload_too_large", "display_topology_changed",
-    "display_not_found", "port_in_use", "helper_error"
+    "display_not_found", "port_in_use", "pairing_denied", "pairing_expired", "helper_error"
   ],
-  "limits": { "liveBytes": 262144000, "pairCodeDigits": 6, "pairCodeTtlSeconds": 120 },
+  "limits": { "liveBytes": 262144000, "pairingTtlSeconds": 120 },
   "endpoints": {
     "health": { "method": "GET", "path": "/health", "auth": false },
     "pairRequest": { "method": "POST", "path": "/pair/request", "auth": false, "body": { "clientName": "string?" } },
-    "pairComplete": { "method": "POST", "path": "/pair/complete", "auth": false, "body": { "pairingId": "string", "code": "string(6)" } },
-    "pairRevoke": { "method": "POST", "path": "/pair/revoke", "auth": true },
+    "pairStatus": { "method": "GET", "path": "/pair/status/{pairingId}", "auth": false, "response": "pending|approved(token once)|denied|expired" },
+    "pairCancel": { "method": "POST", "path": "/pair/cancel/{pairingId}", "auth": false },
+    "pairRevokeAll": { "method": "POST", "path": "/pair/revoke-all", "auth": true },
     "status": { "method": "GET", "path": "/status", "auth": true },
     "static": { "method": "POST", "path": "/wallpaper/static", "auth": true, "body": "raw image/png", "query": ["target", "presetTitle"] },
     "live": { "method": "POST", "path": "/wallpaper/live", "auth": true, "body": "raw video/mp4", "query": ["target", "resolution", "presetTitle"] },

@@ -14,7 +14,8 @@ export type OperationState = (typeof OPERATION_STATES)[number];
 export type HelperErrorCode =
   | 'unauthorized' | 'origin_forbidden' | 'invalid_host' | 'protocol_version_unsupported'
   | 'busy' | 'invalid_state' | 'invalid_media' | 'payload_too_large'
-  | 'display_topology_changed' | 'display_not_found' | 'port_in_use' | 'helper_error';
+  | 'display_topology_changed' | 'display_not_found' | 'port_in_use' | 'pairing_denied'
+  | 'pairing_expired' | 'helper_error';
 
 export interface HelperError { code: HelperErrorCode | string; message: string; retryable: boolean; requestId?: string; }
 export interface HelperEnvelope<T = unknown> {

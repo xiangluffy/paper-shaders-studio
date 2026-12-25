@@ -96,6 +96,19 @@
     }
   });
 
+  // Arrow navigation belongs to the parent studio unless a native LUMEN
+  // editor control has focus. This keeps iframe focus consistent with canvas.
+  window.addEventListener("keydown", function (event) {
+    if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+    var el = event.target;
+    var editing = el && el.closest && el.closest("input,textarea,select,[contenteditable=\"true\"],[role=\"slider\"]");
+    if (editing || nativeUI) return;
+    event.preventDefault();
+    if (window.parent && window.parent !== window) {
+      window.parent.postMessage({ type: "LUMEN_ARROW_NAV", direction: event.key === "ArrowLeft" ? "prev" : "next" }, location.origin);
+    }
+  });
+
   function mapColorsToFourSlots(colors) {
     if (!Array.isArray(colors) || colors.length < 2) return null;
     if (colors.length === 2) {

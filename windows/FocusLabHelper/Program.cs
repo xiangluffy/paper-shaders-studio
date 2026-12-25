@@ -128,33 +128,39 @@ internal static class Program
             }
             var origin = context.Request.Headers["Origin"].FirstOrDefault() ?? "native-local";
             var challenge = tokens.CreatePairing(origin);
-            tray?.ShowPairing(origin, challenge.Code);
+            tray?.ShowPairing(origin, allowed => tokens.ApprovePairing(challenge.PairingId, origin, allowed));
             await WriteEnvelope(context, new PairRequestData(challenge.PairingId, challenge.ExpiresAt));
         });
 
-        app.MapPost("/pair/complete", async (HttpContext context, TokenStore tokens) =>
+        app.MapGet("/pair/status/{pairingId}", async (HttpContext context, string pairingId, TokenStore tokens) =>
         {
             if (!await EnsureProtocol(context)) return;
-            PairCompleteBody? body;
-            try { body = await ReadJsonOrEmpty<PairCompleteBody>(context); }
-            catch (JsonException)
+            if (string.IsNullOrWhiteSpace(pairingId) || pairingId.Length > 96)
+            { await WriteError(context, "invalid_state", "Invalid pairing request", 400, false); return; }
+            var origin = context.Request.Headers["Origin"].FirstOrDefault() ?? "native-local";
+            try
             {
-                await WriteError(context, "helper_error", "Request body is not valid JSON", 400, false);
-                return;
+                var result = tokens.GetPairingStatus(pairingId, origin, out var token, out var expiresAt);
+                await WriteEnvelope(context, new PairStatusData(result.Status, token, expiresAt));
             }
-            if (string.IsNullOrWhiteSpace(body?.PairingId) || string.IsNullOrWhiteSpace(body.Code))
-            {
-                await WriteError(context, "helper_error", "pairingId and code are required", 400, false);
-                return;
-            }
-            if (!tokens.CompletePairing(body.PairingId, body.Code, context.Request.Headers["Origin"].FirstOrDefault() ?? "native-local", out var token, out var expiresAt))
-            {
-                await WriteError(context, "unauthorized", "Pairing code is invalid or expired", 401, false);
-                return;
-            }
-            await WriteEnvelope(context, new PairCompleteData(token, expiresAt));
+            catch (Exception ex) when (ex is IOException or CryptographicException or UnauthorizedAccessException)
+            { await WriteError(context, "helper_error", "Pairing storage could not be read or written.", 500, true); }
         });
 
+        app.MapPost("/pair/cancel/{pairingId}", async (HttpContext context, string pairingId, TokenStore tokens) =>
+        {
+            if (!await EnsureProtocol(context)) return;
+            var origin = context.Request.Headers["Origin"].FirstOrDefault() ?? "native-local";
+            tokens.CancelPairing(pairingId, origin);
+            await WriteEnvelope(context, new PairStatusData("denied"));
+        });
+
+        app.MapPost("/pair/revoke-all", async (HttpContext context, TokenStore tokens) =>
+        {
+            if (!await Authorize(context, tokens)) return;
+            tokens.Revoke();
+            await WriteEnvelope(context, new { revoked = true });
+        });
         app.MapPost("/pair/revoke", async (HttpContext context, TokenStore tokens) =>
         {
             if (!await Authorize(context, tokens)) return;

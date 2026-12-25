@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { BottomDock } from './components/BottomDock';
 import { ExportPopover, type ExportPopoverTab } from './components/ExportPopover';
+import { HelperGuideModal } from './components/HelperGuideModal';
 import { ImagePalettePopover } from './components/ImagePalettePopover';
 import { ParamInspector } from './components/ParamInspector';
 import { PresetDrawer, type DrawerFilterTab } from './components/PresetDrawer';
@@ -41,11 +42,15 @@ import {
   uploadMacLiveWallpaper,
   uploadMacStaticWallpaper,
   requestHelperPairing,
-  completeHelperPairing,
+  pollHelperPairingStatus,
+  cancelHelperPairing,
+  detectHelperPlatform,
+  getHelperDownloadUrl,
   wakeHelper,
   type MacWallpaperStatus,
 } from './utils/macosWallpaper';
 import { isolatesCanvasShortcuts } from './utils/shortcuts';
+import { HELPER_VERSION } from './helperProtocol';
 import {
   deleteFavoriteRecipe,
   duplicateFavoriteRecipe,
@@ -119,7 +124,6 @@ export default function App() {
   }, [activeTuning, defaultTuning]);
 
   const [isPlaying, setIsPlaying] = useState(true);
-  const [customDurationSec, setCustomDurationSec] = useState<number | null>(null);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [isPageVisible, setIsPageVisible] = useState(
     typeof document !== 'undefined' ? document.visibilityState === 'visible' : true
@@ -133,6 +137,7 @@ export default function App() {
   const [paramOpen, setParamOpen] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
   const [imagePaletteOpen, setImagePaletteOpen] = useState(false);
+  const [helperGuideOpen, setHelperGuideOpen] = useState(false);
   const [isDragOverImage, setIsDragOverImage] = useState(false);
   const [isExtractingImage, setIsExtractingImage] = useState(false);
   const [imageExtractError, setImageExtractError] = useState<string | null>(null);
@@ -166,12 +171,35 @@ export default function App() {
   const [macLiveStageText, setMacLiveStageText] = useState<string | null>(null);
   const [isControllingMac, setIsControllingMac] = useState(false);
   const [isPairingHelper, setIsPairingHelper] = useState(false);
+  const pairingAbortRef = useRef<AbortController | null>(null);
   const macLiveAbortRef = useRef<AbortController | null>(null);
   const macOperationIdRef = useRef<string | null>(null);
 
+  useEffect(() => {
+    const stopPairingWhenHidden = () => {
+      if (document.hidden) pairingAbortRef.current?.abort(new DOMException('Pairing page hidden', 'AbortError'));
+    };
+    document.addEventListener('visibilitychange', stopPairingWhenHidden);
+    return () => document.removeEventListener('visibilitychange', stopPairingWhenHidden);
+  }, []);
+
   const isExportBusy =
     isRecording || isCapturingPng || isApplyingMacStatic || isApplyingMacLive;
+  const helperVersionStale = Boolean(macosStatus.version && macosStatus.version !== HELPER_VERSION);
 
+  useEffect(() => {
+    const closeOnOutsidePointer = (event: PointerEvent) => {
+      const target = event.target;
+      if (target instanceof Element && target.closest('[role="dialog"]')) return;
+      if (helperGuideOpen) setHelperGuideOpen(false);
+      if (imagePaletteOpen && !isDragOverImage) setImagePaletteOpen(false);
+      if (drawerOpen) setDrawerOpen(false);
+      if (paramOpen) setParamOpen(false);
+      if (exportOpen && !isExportBusy) setExportOpen(false);
+    };
+    document.addEventListener('pointerdown', closeOnOutsidePointer);
+    return () => document.removeEventListener('pointerdown', closeOnOutsidePointer);
+  }, [helperGuideOpen, imagePaletteOpen, isDragOverImage, drawerOpen, paramOpen, exportOpen, isExportBusy]);
   // LUMEN interactive states
   const [lumenNativeUI, setLumenNativeUI] = useState(false);
   const [lumenExportInteractive, setLumenExportInteractive] = useState(false);
@@ -180,7 +208,7 @@ export default function App() {
   const showToast = useCallback((text: string) => {
     setToastText(text);
     if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
-    toastTimerRef.current = window.setTimeout(() => setToastText(null), 2200);
+    toastTimerRef.current = window.setTimeout(() => setToastText(null), 1600);
   }, []);
 
   // Mutates ONLY the active target (isolated favorite in favorites mode, or presetStates[preset.id] in preset mode)
@@ -462,6 +490,31 @@ export default function App() {
     switchToPresetIndex,
     currentPresetIndex,
   ]);
+
+  useEffect(() => {
+    const onLumenArrow = (event: MessageEvent) => {
+      if (event.origin !== window.location.origin || event.data?.type !== 'LUMEN_ARROW_NAV') return;
+      if (event.data.direction === 'prev') handlePrev();
+      if (event.data.direction === 'next') handleNext();
+    };
+    window.addEventListener('message', onLumenArrow);
+    return () => window.removeEventListener('message', onLumenArrow);
+  }, [handlePrev, handleNext]);
+
+  // All secondary surfaces share pointerdown dismissal; recording/upload keeps
+  // the export surface locked until its explicit cancel action.
+  useEffect(() => {
+    const onPointerDown = (event: PointerEvent) => {
+      if (isExportBusy || (event.target instanceof Element && event.target.closest('[role="dialog"]'))) return;
+      setDrawerOpen(false);
+      setParamOpen(false);
+      setImagePaletteOpen(false);
+      setExportOpen(false);
+      setHelperGuideOpen(false);
+    };
+    window.addEventListener('pointerdown', onPointerDown);
+    return () => window.removeEventListener('pointerdown', onPointerDown);
+  }, [isExportBusy]);
 
   // Palette & Color Count controls
   const handleRandomizeColors = useCallback(() => {
@@ -859,7 +912,11 @@ export default function App() {
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
-        if (imagePaletteOpen) {
+        if (helperGuideOpen) {
+          e.preventDefault();
+          setHelperGuideOpen(false);
+          wakeHud();
+        } else if (imagePaletteOpen) {
           e.preventDefault();
           setImagePaletteOpen(false);
           wakeHud();
@@ -888,7 +945,7 @@ export default function App() {
         e.ctrlKey ||
         e.altKey ||
         e.repeat ||
-        isolatesCanvasShortcuts(e.target) ||
+        isolatesCanvasShortcuts(e.target, e.key) ||
         exportOpen ||
         drawerOpen ||
         paramOpen ||
@@ -937,6 +994,7 @@ export default function App() {
     drawerOpen,
     paramOpen,
     imagePaletteOpen,
+    helperGuideOpen,
     exportOpen,
     lumenNativeUI,
     lumenExportInteractive,
@@ -963,10 +1021,9 @@ export default function App() {
         defaultSpeed: preset.defaultSpeed,
         isPlaying,
         lumenBaseLoop,
-        customDurationSec,
         paperComponent: preset.engine === 'paper' ? preset.component : undefined,
       }),
-    [preset, activeTuning.speed, isPlaying, lumenBaseLoop, customDurationSec]
+    [preset, activeTuning.speed, isPlaying, lumenBaseLoop]
   );
 
   const handleChangeResolution = useCallback((res: ExportResolution) => {
@@ -998,7 +1055,6 @@ export default function App() {
     });
 
     const controller = startLoopVideoRecording({
-      customDurationSec,
       acquireSource: (width, height) =>
         createExportSource(
           {
@@ -1053,7 +1109,6 @@ export default function App() {
     lumenBaseLoop,
     activeFavorite,
     resolution,
-    customDurationSec,
   ]);
 
   const handleCancelRecord = useCallback(() => {
@@ -1230,7 +1285,6 @@ export default function App() {
       setMacLiveStageText(null);
 
       const controller = startLoopVideoRecording({
-        customDurationSec,
         acquireSource: (width, height) =>
           createExportSource(
             {
@@ -1309,7 +1363,6 @@ export default function App() {
     resolution,
     displayTarget,
     displayTitle,
-    customDurationSec,
   ]);
 
   const handleCancelMacLive = useCallback(() => {
@@ -1349,19 +1402,46 @@ export default function App() {
     if (isPairingHelper) return;
     setIsPairingHelper(true);
     setExportStatus(null);
+    const controller = new AbortController();
+    pairingAbortRef.current = controller;
+    let pairingId: string | null = null;
+    let approved = false;
     try {
-      const pairing = await requestHelperPairing('FocusLab Studio');
-      const code = window.prompt('请在本机小助手确认窗口中确认，或输入显示的 6 位配对码：');
-      if (!code) return;
-      await completeHelperPairing(pairing.pairingId, code.trim());
-      await refreshMacosStatus();
-      setExportStatus({ type: 'success', text: '已配对本机小助手' });
+      const pairing = await requestHelperPairing('FocusLab Studio', controller.signal);
+      pairingId = pairing.pairingId;
+      const expiresAt = Date.parse(pairing.expiresAt);
+      setExportStatus({ type: 'success', text: '请在弹出的小助手窗口中点击“允许”…' });
+      while (Date.now() < (Number.isFinite(expiresAt) ? expiresAt : Date.now() + 120_000)) {
+        const result = await pollHelperPairingStatus(pairingId, controller.signal);
+        if (result.status === 'approved') {
+          approved = true;
+          await refreshMacosStatus();
+          setExportStatus({ type: 'success', text: '已配对本机小助手' });
+          break;
+        }
+        if (result.status === 'denied') throw new Error('你已拒绝本机小助手配对。');
+        if (result.status === 'expired') throw new Error('配对请求已过期，请重试。');
+        await new Promise<void>((resolve, reject) => {
+          const onAbort = () => { window.clearTimeout(timer); reject(controller.signal.reason ?? new DOMException('Aborted', 'AbortError')); };
+          const timer = window.setTimeout(() => { controller.signal.removeEventListener('abort', onAbort); resolve(); }, 2500);
+          controller.signal.addEventListener('abort', onAbort, { once: true });
+        });
+      }
+      if (!approved) throw new Error('配对请求已过期，请重试。');
     } catch (err) {
-      setExportStatus({ type: 'error', text: err instanceof Error ? err.message : '配对失败' });
+      if (!(err instanceof DOMException && err.name === 'AbortError') && !controller.signal.aborted) {
+        setExportStatus({ type: 'error', text: err instanceof Error ? err.message : '配对失败' });
+      }
     } finally {
+      if (pairingId && !approved) await cancelHelperPairing(pairingId).catch(() => undefined);
+      pairingAbortRef.current = null;
       setIsPairingHelper(false);
     }
   }, [isPairingHelper, refreshMacosStatus]);
+
+  const handleCancelPairHelper = useCallback(() => {
+    pairingAbortRef.current?.abort();
+  }, []);
 
   const handleOpenLumenNativeExport = useCallback(() => {
     setExportOpen(false);
@@ -1440,6 +1520,29 @@ export default function App() {
         }}
       />
 
+      {detectHelperPlatform() !== 'unknown' && (
+        <div className="group fixed top-5 right-[340px] z-40 hidden sm:block">
+          <button type="button" onClick={() => { setHelperGuideOpen(true); setExportOpen(false); setDrawerOpen(false); setParamOpen(false); setImagePaletteOpen(false); }} className="studio-glass flex items-center gap-2 rounded-full px-3 py-2 text-xs font-medium text-slate-200 hover:bg-white/[0.08]">
+            <span className={`h-2 w-2 rounded-full ${helperVersionStale ? 'bg-orange-300' : macosStatus.availability === 'available' && macosStatus.paired ? 'bg-emerald-400' : 'bg-amber-300'}`} />
+            <span className="hidden lg:inline">{helperVersionStale ? '可更新' : macosStatus.availability === 'available' && macosStatus.paired ? '小助手在线' : '桌面小助手'}</span>
+          </button>
+          <div className="pointer-events-none absolute right-0 top-11 w-[272px] rounded-2xl border border-white/10 bg-[#0b1220]/95 p-3 text-[11px] text-slate-300 opacity-0 shadow-xl transition-opacity duration-150 group-hover:opacity-100">
+            {macosStatus.paired ? `版本 ${macosStatus.platform} · ${macosStatus.displays.length} 个屏幕 · ${macosStatus.state || 'idle'}` : '本机壁纸、逐屏控制与离线配对'}<br /><span className="text-slate-500">点击查看使用指引与下载</span>
+          </div>
+        </div>
+      )}
+
+      <HelperGuideModal
+        open={helperGuideOpen}
+        platform={detectHelperPlatform() === 'win32' ? 'win32' : 'darwin'}
+        status={macosStatus}
+        onClose={() => setHelperGuideOpen(false)}
+        onConnect={() => { setHelperGuideOpen(false); setExportOpen(true); void handlePairHelper(); }}
+        onRefresh={() => void refreshMacosStatus()}
+        onDownload={() => { const url = getHelperDownloadUrl(detectHelperPlatform()); if (url) window.location.assign(url); }}
+        onOpenSettings={() => { setHelperGuideOpen(false); setExportOpen(true); }}
+      />
+
       {/* Top-right: Minimal macOS wallpaper apply & 16:9 full-loop MP4/PNG export popover */}
       <ExportPopover
         isOpen={exportOpen}
@@ -1485,9 +1588,8 @@ export default function App() {
         onCancelMacLive={handleCancelMacLive}
         onMacControl={(action) => void handleMacControl(action)}
         onPairHelper={() => void handlePairHelper()}
+        onCancelPairHelper={handleCancelPairHelper}
         onWakeHelper={wakeHelper}
-        customDurationSec={customDurationSec}
-        onChangeDuration={setCustomDurationSec}
         onRefreshHelper={() => void refreshMacosStatus()}
         onOpenLumenNativeExport={handleOpenLumenNativeExport}
       />

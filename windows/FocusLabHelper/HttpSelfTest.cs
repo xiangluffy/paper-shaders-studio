@@ -37,7 +37,15 @@ internal static class HttpSelfTest
         Check(preflight.StatusCode == HttpStatusCode.NoContent && preflight.Headers.GetValues("Access-Control-Allow-Private-Network").Single() == "true" &&
             preflight.Headers.GetValues("Access-Control-Allow-Headers").Single().Contains("X-FocusLab-Target"), "CORS/PNA");
         var challenge = tokens.CreatePairing(origin);
-        Check(tokens.CompletePairing(challenge.PairingId, challenge.Code, origin, out var token, out _), "isolated local pairing");
+        Check((await Send($"/pair/status/{challenge.PairingId}")).IsSuccessStatusCode, "pair pending route");
+        Check(tokens.ApprovePairing(challenge.PairingId, origin, true), "one-click approval");
+        var pairStatus = await Send($"/pair/status/{challenge.PairingId}");
+        var pairJson = JsonDocument.Parse(await pairStatus.Content.ReadAsStringAsync()).RootElement.GetProperty("data");
+        Check(pairStatus.IsSuccessStatusCode && pairJson.GetProperty("status").GetString() == "approved", "pair approved route");
+        Check(pairJson.TryGetProperty("token", out var tokenJson), "pair token present once");
+        var token = tokenJson.GetString()!;
+        var repeatedPair = await Send($"/pair/status/{challenge.PairingId}");
+        Check(!JsonDocument.Parse(await repeatedPair.Content.ReadAsStringAsync()).RootElement.GetProperty("data").TryGetProperty("token", out _), "pair token one-time");
         using var status = await Send("/status", bearer: token);
         var data = JsonDocument.Parse(await status.Content.ReadAsStringAsync()).RootElement.GetProperty("data");
         Check(status.IsSuccessStatusCode && data.GetProperty("activeOperation").ValueKind == JsonValueKind.Null, "actual status JSON");
@@ -46,6 +54,6 @@ internal static class HttpSelfTest
         Check((await Send("/wallpaper/live?target=fixture", HttpMethod.Post, token, bytes: new byte[] { 1, 2, 3 }, mime: "video/mp4")).StatusCode == HttpStatusCode.BadRequest, "invalid raw MP4");
         tokens.Revoke();
         Check((await Send("/status", bearer: token)).StatusCode == HttpStatusCode.Unauthorized, "revocation");
-        Console.WriteLine("Actual HTTP service tests passed: host/origin, protocol, authentication, no exit, PNA, JSON, raw files, revocation.");
+        Console.WriteLine("Actual HTTP service tests passed: host/origin, protocol, one-click pairing, one-time token, authentication, no exit, PNA, JSON, raw files, revocation.");
     }
 }

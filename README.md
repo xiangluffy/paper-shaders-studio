@@ -58,7 +58,7 @@ npm run preview -- --host 127.0.0.1
 ## V2 核心功能
 
 ### 1. macOS / Windows 一键设为静态 / 动态桌面壁纸（1080p & 4K）
-- 右上角「设为 Mac / Windows 壁纸」卡片只连接独立助手 `127.0.0.1:47321`，静态 `npm run preview` 与开发服务器行为一致。首次点击“配对本机小助手”后，在助手确认窗口输入 6 位码；网页令牌按 origin 保存在 `localStorage`，助手端分别使用 macOS Keychain 或 Windows DPAPI。
+- 右上角「设为 Mac / Windows 壁纸」卡片只连接独立助手 `127.0.0.1:47321`，静态 `npm run preview` 与开发服务器行为一致。首次点击“配对本机小助手”后，在助手原生确认窗口点击“允许”；网页令牌按 origin 保存在 `localStorage`，Mac 助手写入当前用户私有 `~/Library/Application Support/PaperShadersStudio/pairing.json`（目录 0700、文件 0600），Windows 使用 DPAPI。配对令牌不会写入 URL 或日志。
 - **macOS**：`FocusLab 壁纸小助手.app` 使用 AppKit + AVFoundation，动态层覆盖全 Spaces 与多显示器，关闭网页后继续运行；仅响应用户手动的暂停、继续与停止，不做遮挡/息屏/低电量自动暂停。可运行 `npm run package:mac-helper` 生成本地 ad-hoc 签名的 Universal 2 App（未 Developer ID 签名或公证）。
 - **Windows**：本次 Actions 产出包含运行时的本地测试包；助手注册用户级 `focuslab-helper://wake`，静态壁纸调用系统接口，动态桌面通过 WPF 媒体窗口挂载 WorkerW / Progman。Windows Explorer、Win+D、4K DPI 与 RTX 硬解的实际兼容表现由 XZ-PC 的 Phase 3 验收确认。
 - 两端共用同一份 [protocol/focuslab-helper-v1.json](./protocol/focuslab-helper-v1.json)；错误、拓扑 revision、幂等键、250 MB MP4 限制和异步 operation 状态均按协议处理。

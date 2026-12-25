@@ -5,6 +5,7 @@ import {
   wakeHelper,
   type HelperDisplay,
   type HelperOperation,
+  type HelperPairingStatus,
   type HelperStatusData,
 } from '../helperClient';
 
@@ -26,6 +27,7 @@ export interface MacLiveState {
 export interface MacWallpaperStatus {
   supported: boolean;
   platform: string;
+  version?: string;
   availability?: 'available' | 'unpaired' | 'unavailable' | 'error';
   paired?: boolean;
   state?: string;
@@ -45,6 +47,7 @@ export interface DisplayTargetOption { value: string; label: string; }
 export const UNSUPPORTED_MAC_STATUS: MacWallpaperStatus = {
   supported: false,
   platform: 'unknown',
+  version: undefined,
   availability: 'unavailable',
   paired: false,
   displays: [],
@@ -106,6 +109,7 @@ function statusFromHelper(status: HelperStatusData): MacWallpaperStatus {
   return {
     supported: true,
     platform: status.platform,
+    version: status.version,
     availability: status.paired ? 'available' : 'unpaired',
     paired: status.paired,
     state: status.state,
@@ -136,7 +140,7 @@ export async function fetchMacWallpaperStatus(signal?: AbortSignal): Promise<Mac
       throw new HelperClientError({ code: 'protocol_version_unsupported', message: '本机端口响应的平台与当前系统不一致，请检查小助手。', retryable: false });
     }
     if (!helperClient.paired) {
-      return { supported: true, platform: health.platform, availability: 'unpaired', paired: false, displays: [], live: null };
+      return { supported: true, platform: health.platform, version: health.version, availability: 'unpaired', paired: false, displays: [], live: null };
     }
     return statusFromHelper(await helperClient.status(signal));
   } catch (error) {
@@ -192,6 +196,7 @@ export async function sendMacWallpaperControl(action: 'pause' | 'resume' | 'stop
 }
 
 export const requestHelperPairing = (clientName?: string, signal?: AbortSignal) => helperClient.requestPairing(clientName, signal);
-export const completeHelperPairing = (pairingId: string, code: string, signal?: AbortSignal) => helperClient.completePairing(pairingId, code, signal);
+export const pollHelperPairingStatus = (pairingId: string, signal?: AbortSignal): Promise<HelperPairingStatus> => helperClient.pollPairingStatus(pairingId, signal);
+export const cancelHelperPairing = (pairingId: string, signal?: AbortSignal): Promise<void> => helperClient.cancelPairing(pairingId, signal);
 export const revokeHelperPairing = (signal?: AbortSignal) => helperClient.revokePairing({ signal });
 export { helperClient, wakeHelper };
