@@ -216,13 +216,14 @@ bool WriteReport(const std::wstring& path, const Diagnostics& diag) {
   if (path.empty()) return true;
   const std::wstring temp = path + L".tmp-" + std::to_wstring(GetCurrentProcessId());
   const std::string json = ToJson(diag);
-  {
-    std::ofstream file(std::filesystem::path(temp), std::ios::binary | std::ios::trunc);
-    if (!file) return false;
-    file.write(json.data(), static_cast<std::streamsize>(json.size()));
-    file.flush();
-    if (!file) return false;
-  }
+  HANDLE handle = CreateFileW(temp.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS,
+                              FILE_ATTRIBUTE_NORMAL, nullptr);
+  if (handle == INVALID_HANDLE_VALUE) return false;
+  DWORD written = 0;
+  const BOOL wrote = WriteFile(handle, json.data(), static_cast<DWORD>(json.size()), &written, nullptr);
+  FlushFileBuffers(handle);
+  CloseHandle(handle);
+  if (!wrote || written != json.size()) { DeleteFileW(temp.c_str()); return false; }
   return MoveFileExW(temp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != FALSE;
 }
 
