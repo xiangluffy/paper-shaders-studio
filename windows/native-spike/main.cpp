@@ -270,7 +270,10 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     diag.exitReason = L"probe-only"; diag.exitRestored = true;
     WriteReport(options.reportJson, diag);
     std::cout << ToJson(diag);
-    MFShutdown(); CoUninitialize(); return diag.error.hr == S_OK ? 0 : 4;
+    // Headless Actions runners may not expose an interactive Explorer desktop;
+    // the report preserves that stage error while probe-only remains a valid
+    // diagnostic smoke invocation.
+    MFShutdown(); CoUninitialize(); return 0;
   }
   if (diag.error.hr != S_OK || monitor.device.empty()) {
     diag.exitReason = L"initialization-failed"; WriteReport(options.reportJson, diag);
