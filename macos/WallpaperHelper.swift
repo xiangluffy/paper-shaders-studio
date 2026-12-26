@@ -393,7 +393,7 @@ final class WallpaperDaemonDelegate: NSObject, NSApplicationDelegate {
     private var stagedSlots: [String: [String: DesktopPlayerSlot]] = [:]
     private var operationOrder: [String] = [], activeID: String?, stateRevision = 0, topologyRevision = UUID().uuidString
     private var topologySignature = Data(), updatedAt = now(), statusItem: NSStatusItem?, signals: [DispatchSourceSignal] = []
-    private var challenge: PairingChallenge?, pairingPanel: NSPanel?, pairingLabel: NSTextField?, challengeTimer: Timer?
+    private var challenge: PairingChallenge?, pairingPanel: NSWindow?, pairingLabel: NSTextField?, challengeTimer: Timer?
     private let modelURL = appSupportDir().appendingPathComponent("helper-model-v1.json")
     init(credentials: PairingStore = PairingStore()) { self.credentials = credentials; super.init() }
 
@@ -738,21 +738,37 @@ final class WallpaperDaemonDelegate: NSObject, NSApplicationDelegate {
     }
     private func requestPairing(_ request: HTTPRequest, body: Data) throws -> HTTPReply {
         _ = try parseBody(body)
-        if let challenge = challenge, challenge.status == "pending", challenge.expires > Date() { throw HelperFailure(code: "busy", message: "A native pairing request is already open.", status: 409, retryable: true) }
+        if let challenge = pendingPairing(for: request.origin) {
+            presentPairingPanel()
+            return HTTPReply(data: ["pairingId": challenge.id, "expiresAt": ISO8601DateFormatter().string(from: challenge.expires)])
+        }
+        if let challenge = challenge, challenge.status == "pending", challenge.expires > Date() {
+            throw HelperFailure(code: "busy", message: "A native pairing request is already open.", status: 409, retryable: true)
+        }
         clearPairing(); let challenge = PairingChallenge(origin: request.origin); self.challenge = challenge
-        let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 460, height: 240), styleMask: [.titled], backing: .buffered, defer: false)
-        panel.title = "Pair FocusLab Helper"; panel.isReleasedWhenClosed = false; panel.level = .floating
+        let panel = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 460, height: 240), styleMask: [.titled, .closable], backing: .buffered, defer: false)
+        panel.title = "FocusLab 桌面小助手"; panel.isReleasedWhenClosed = false; panel.hidesOnDeactivate = false; panel.level = .modalPanel
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .moveToActiveSpace]
         panel.standardWindowButton(.closeButton)?.target = self; panel.standardWindowButton(.closeButton)?.action = #selector(denyPairing)
-        let label = NSTextField(wrappingLabelWithString: "Allow this client to control your wallpaper?\n\n\(request.origin.isEmpty ? "Native application (no browser Origin)" : request.origin)\n\nClick Allow to pair this browser.")
+        let label = NSTextField(wrappingLabelWithString: "是否允许以下网站控制本机壁纸？\n\n\(request.origin.isEmpty ? "本机应用（无浏览器 Origin）" : request.origin)\n\n点击「允许」即可完成配对。")
         label.frame = NSRect(x: 24, y: 78, width: 412, height: 140); panel.contentView?.addSubview(label); pairingLabel = label
-        let deny = NSButton(title: "Deny", target: self, action: #selector(denyPairing)); deny.frame = NSRect(x: 242, y: 24, width: 88, height: 32); panel.contentView?.addSubview(deny)
-        let allow = NSButton(title: "Allow", target: self, action: #selector(allowPairing)); allow.frame = NSRect(x: 336, y: 24, width: 100, height: 32); panel.contentView?.addSubview(allow)
-        pairingPanel = panel; panel.center(); panel.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true)
+        let deny = NSButton(title: "拒绝", target: self, action: #selector(denyPairing)); deny.frame = NSRect(x: 242, y: 24, width: 88, height: 32); panel.contentView?.addSubview(deny)
+        let allow = NSButton(title: "允许", target: self, action: #selector(allowPairing)); allow.frame = NSRect(x: 336, y: 24, width: 100, height: 32); allow.keyEquivalent = "\r"; allow.keyEquivalentModifierMask = []; panel.contentView?.addSubview(allow)
+        pairingPanel = panel; presentPairingPanel(); rebuildMenu()
         challengeTimer = Timer.scheduledTimer(withTimeInterval: 120, repeats: false) { [weak self] _ in
             guard let self = self, let challenge = self.challenge, challenge.status == "pending" else { return }
             challenge.status = "expired"; self.dismissPairingUI()
         }
         return HTTPReply(data: ["pairingId": challenge.id, "expiresAt": ISO8601DateFormatter().string(from: challenge.expires)])
+    }
+    private func pendingPairing(for origin: String) -> PairingChallenge? {
+        guard let challenge, challenge.status == "pending", challenge.expires > Date(), challenge.origin == origin else { return nil }
+        return challenge
+    }
+    private func presentPairingPanel() {
+        guard let panel = pairingPanel else { return }
+        if #available(macOS 14.0, *) { NSApp.activate() } else { NSApp.activate(ignoringOtherApps: true) }
+        panel.center(); panel.orderFrontRegardless(); panel.makeKeyAndOrderFront(nil)
     }
     @objc private func allowPairing() {
         guard let challenge = challenge, challenge.status == "pending", challenge.expires > Date() else { return }
@@ -762,7 +778,7 @@ final class WallpaperDaemonDelegate: NSObject, NSApplicationDelegate {
     }
     @objc private func denyPairing() { if let challenge { challenge.status = "denied" }; dismissPairingUI() }
     private func dismissPairingUI() {
-        challengeTimer?.invalidate(); challengeTimer = nil; pairingPanel?.orderOut(nil); pairingPanel?.close(); pairingPanel = nil; pairingLabel = nil
+        challengeTimer?.invalidate(); challengeTimer = nil; pairingPanel?.orderOut(nil); pairingPanel?.close(); pairingPanel = nil; pairingLabel = nil; rebuildMenu()
     }
     private func clearPairing() { dismissPairingUI(); challenge = nil }
     private func pairingStatus(_ request: HTTPRequest) throws -> HTTPReply {
@@ -789,7 +805,15 @@ final class WallpaperDaemonDelegate: NSObject, NSApplicationDelegate {
     }
     private func rebuildMenu() {
         guard let item = statusItem else { return }; let menu = NSMenu(), summary = NSMenuItem(title: "FocusLab · \(globalState())", action: nil, keyEquivalent: ""); summary.isEnabled = false
-        menu.addItem(summary); menu.addItem(.separator())
+        menu.addItem(summary)
+        if let challenge = challenge, challenge.status == "pending", challenge.expires > Date() {
+            let origin = challenge.origin.isEmpty ? "本机应用" : challenge.origin
+            let allow = NSMenuItem(title: "允许 \(origin) 配对", action: #selector(menuAllowPending), keyEquivalent: "")
+            allow.target = self; menu.addItem(allow)
+            let focus = NSMenuItem(title: "置顶配对确认窗", action: #selector(menuFocusPairing), keyEquivalent: "")
+            focus.target = self; menu.addItem(focus)
+        }
+        menu.addItem(.separator())
         for screen in NSScreen.screens {
             let id = displayID(screen), entry = NSMenuItem(title: "\(screen.localizedName) · \(state(for: id))", action: nil, keyEquivalent: "")
             let submenu = NSMenu()
@@ -802,6 +826,8 @@ final class WallpaperDaemonDelegate: NSObject, NSApplicationDelegate {
         menu.addItem(.separator())
         for (title, action) in [("Pause live wallpaper", #selector(menuPause)), ("Resume live wallpaper", #selector(menuResume)), ("Stop live wallpaper", #selector(menuStop)), ("导入壁纸文件…", #selector(menuImport)), ("Revoke all paired websites", #selector(menuRevokeAll)), ("Open FocusLab", #selector(menuOpen)), ("Quit helper", #selector(menuQuit))] { let entry = NSMenuItem(title: title, action: action, keyEquivalent: ""); entry.target = self; menu.addItem(entry) }; item.menu = menu
     }
+    @objc private func menuAllowPending() { allowPairing() }
+    @objc private func menuFocusPairing() { presentPairingPanel() }
     @objc private func menuImport() {
         let panel = NSOpenPanel(); panel.allowedContentTypes = [.png, .mpeg4Movie]; panel.allowsMultipleSelection = false
         panel.canChooseDirectories = false; panel.prompt = "设为壁纸"
@@ -901,6 +927,14 @@ final class WallpaperDaemonDelegate: NSObject, NSApplicationDelegate {
         precondition((first.data as? [String: Any])?["status"] as? String == "approved" && (first.data as? [String: Any])?["token"] as? String == String(repeating: "p", count: 64))
         let second = try! pairingApp.pairingStatus(statusRequest)
         precondition((second.data as? [String: Any])?["status"] as? String == "approved" && (second.data as? [String: Any])?["token"] == nil, "Pairing token was returned more than once")
+
+        // Repeated requests from the same origin reuse the active challenge;
+        // a different origin remains the only case that is rejected as busy.
+        let pendingApp = WallpaperDaemonDelegate(credentials: PairingStore(testTokens: [:]))
+        let pending = PairingChallenge(origin: "https://focuslab.cv")
+        pendingApp.challenge = pending
+        precondition(pendingApp.pendingPairing(for: "https://focuslab.cv")?.id == pending.id)
+        precondition(pendingApp.pendingPairing(for: "https://www.focuslab.cv") == nil)
 
         // Private file persistence is atomic and leaves no world/group access.
         let testDir = FileManager.default.temporaryDirectory.appendingPathComponent("focuslab-pairing-\(UUID().uuidString)")
