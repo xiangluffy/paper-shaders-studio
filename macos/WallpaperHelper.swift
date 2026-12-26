@@ -748,12 +748,14 @@ final class WallpaperDaemonDelegate: NSObject, NSApplicationDelegate {
         clearPairing(); let challenge = PairingChallenge(origin: request.origin); self.challenge = challenge
         let panel = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 460, height: 240), styleMask: [.titled, .closable], backing: .buffered, defer: false)
         panel.title = "FocusLab 桌面小助手"; panel.isReleasedWhenClosed = false; panel.hidesOnDeactivate = false; panel.level = .modalPanel
-        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .moveToActiveSpace]
+        // AppKit rejects canJoinAllSpaces + moveToActiveSpace as mutually exclusive.
+        // Joining all Spaces also keeps the confirmation on the currently active Space.
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         panel.standardWindowButton(.closeButton)?.target = self; panel.standardWindowButton(.closeButton)?.action = #selector(denyPairing)
         let label = NSTextField(wrappingLabelWithString: "是否允许以下网站控制本机壁纸？\n\n\(request.origin.isEmpty ? "本机应用（无浏览器 Origin）" : request.origin)\n\n点击「允许」即可完成配对。")
         label.frame = NSRect(x: 24, y: 78, width: 412, height: 140); panel.contentView?.addSubview(label); pairingLabel = label
-        let deny = NSButton(title: "拒绝", target: self, action: #selector(denyPairing)); deny.frame = NSRect(x: 242, y: 24, width: 88, height: 32); panel.contentView?.addSubview(deny)
-        let allow = NSButton(title: "允许", target: self, action: #selector(allowPairing)); allow.frame = NSRect(x: 336, y: 24, width: 100, height: 32); allow.keyEquivalent = "\r"; allow.keyEquivalentModifierMask = []; panel.contentView?.addSubview(allow)
+        let deny = NSButton(title: "拒绝", target: self, action: #selector(denyPairing)); deny.frame = NSRect(x: 242, y: 24, width: 88, height: 32); deny.bezelStyle = .rounded; panel.contentView?.addSubview(deny)
+        let allow = NSButton(title: "允许", target: self, action: #selector(allowPairing)); allow.frame = NSRect(x: 336, y: 24, width: 100, height: 32); allow.bezelStyle = .rounded; allow.keyEquivalent = "\r"; allow.keyEquivalentModifierMask = []; panel.contentView?.addSubview(allow); panel.defaultButtonCell = allow.cell as? NSButtonCell
         pairingPanel = panel; presentPairingPanel(); rebuildMenu()
         challengeTimer = Timer.scheduledTimer(withTimeInterval: 120, repeats: false) { [weak self] _ in
             guard let self = self, let challenge = self.challenge, challenge.status == "pending" else { return }
@@ -780,7 +782,7 @@ final class WallpaperDaemonDelegate: NSObject, NSApplicationDelegate {
     private func dismissPairingUI() {
         challengeTimer?.invalidate(); challengeTimer = nil; pairingPanel?.orderOut(nil); pairingPanel?.close(); pairingPanel = nil; pairingLabel = nil; rebuildMenu()
     }
-    private func clearPairing() { dismissPairingUI(); challenge = nil }
+    private func clearPairing() { challenge = nil; dismissPairingUI() }
     private func pairingStatus(_ request: HTTPRequest) throws -> HTTPReply {
         let id = String(request.path.dropFirst("/pair/status/".count))
         guard let challenge = challenge, challenge.id == id, challenge.origin == request.origin else { throw HelperFailure(code: "invalid_state", message: "Pairing request was not found.", status: 404) }
@@ -805,14 +807,15 @@ final class WallpaperDaemonDelegate: NSObject, NSApplicationDelegate {
     }
     private func rebuildMenu() {
         guard let item = statusItem else { return }; let menu = NSMenu(), summary = NSMenuItem(title: "FocusLab · \(globalState())", action: nil, keyEquivalent: ""); summary.isEnabled = false
-        menu.addItem(summary)
         if let challenge = challenge, challenge.status == "pending", challenge.expires > Date() {
             let origin = challenge.origin.isEmpty ? "本机应用" : challenge.origin
             let allow = NSMenuItem(title: "允许 \(origin) 配对", action: #selector(menuAllowPending), keyEquivalent: "")
             allow.target = self; menu.addItem(allow)
             let focus = NSMenuItem(title: "置顶配对确认窗", action: #selector(menuFocusPairing), keyEquivalent: "")
             focus.target = self; menu.addItem(focus)
+            menu.addItem(.separator())
         }
+        menu.addItem(summary)
         menu.addItem(.separator())
         for screen in NSScreen.screens {
             let id = displayID(screen), entry = NSMenuItem(title: "\(screen.localizedName) · \(state(for: id))", action: nil, keyEquivalent: "")
@@ -933,8 +936,18 @@ final class WallpaperDaemonDelegate: NSObject, NSApplicationDelegate {
         let pendingApp = WallpaperDaemonDelegate(credentials: PairingStore(testTokens: [:]))
         let pending = PairingChallenge(origin: "https://focuslab.cv")
         pendingApp.challenge = pending
-        precondition(pendingApp.pendingPairing(for: "https://focuslab.cv")?.id == pending.id)
-        precondition(pendingApp.pendingPairing(for: "https://www.focuslab.cv") == nil)
+        let repeatedRequest = HTTPRequest(method: "POST", path: "/pair/request", query: [:], headers: ["origin": pending.origin], length: 2)
+        let repeated = try! pendingApp.requestPairing(repeatedRequest, body: Data("{}".utf8))
+        precondition(repeated.status == 200 && repeated.error == nil)
+        precondition((repeated.data as? [String: Any])?["pairingId"] as? String == pending.id, "Same-origin request did not reuse the active pairing ID")
+        var conflictingRequest = repeatedRequest
+        conflictingRequest.headers["origin"] = "https://www.focuslab.cv"
+        do {
+            _ = try pendingApp.requestPairing(conflictingRequest, body: Data("{}".utf8))
+            preconditionFailure("Different-origin pairing request was not rejected")
+        } catch let failure as HelperFailure {
+            precondition(failure.code == "busy" && failure.status == 409)
+        } catch { preconditionFailure("Different-origin pairing returned unexpected error") }
 
         // Private file persistence is atomic and leaves no world/group access.
         let testDir = FileManager.default.temporaryDirectory.appendingPathComponent("focuslab-pairing-\(UUID().uuidString)")
@@ -1011,7 +1024,7 @@ func selfTest() {
     for origin in ["null", "https://unknown.example"] { precondition((try? HTTPRequest.parse(Data((valid.replacingOccurrences(of: "https://focuslab.cv", with: origin)).utf8))) == nil) }
     WallpaperDaemonDelegate().protocolSelfTests()
     selfTestVideoFixtures()
-    printJSON(["ok": true, "tests": "exact origins/host, native valid/wrong/missing bearer, origin-bound tokens, wake-only URI, HTTP framing, sleep/session cannot change manual playback, .part H.264 validation and alias cleanup"])
+    printJSON(["ok": true, "tests": "exact origins/host, native valid/wrong/missing bearer, origin-bound tokens, wake-only URI, HTTP framing, same-origin pair/request reuse, cross-origin 409 busy, once-only pairing token and private-file revoke, sleep/session cannot change manual playback, .part H.264 validation and alias cleanup"])
 }
 
 func selfTestVideoFixtures() {
