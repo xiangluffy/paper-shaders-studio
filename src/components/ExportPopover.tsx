@@ -123,7 +123,7 @@ export function ExportPopover({
   }, [isOpen]);
   const canDownload = (platform: string) => {
     const url = getHelperDownloadUrl(platform);
-    return Boolean(url && (url.startsWith('/') ? localPackages[platform] : import.meta.env.VITE_HELPER_DOWNLOADS_PUBLISHED === 'true'));
+    return Boolean(url && (url.startsWith('/') ? localPackages[platform] : true));
   };
   const downloadHelper = async (platform: string) => {
     const url = getHelperDownloadUrl(platform);

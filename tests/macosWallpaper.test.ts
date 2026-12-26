@@ -127,3 +127,33 @@ test('UI hides macOS tab on non-macOS and formats display targets cleanly', () =
   assert.equal(getHelperDownloadUrl('win32'), '/downloads/FocusLab-Wallpaper-Helper-Windows-x64.zip');
   assert.equal(getHelperDownloadUrl('linux'), null);
 });
+
+test('helper downloads stay same-origin on the production domain', () => {
+  const previousLocation = Object.getOwnPropertyDescriptor(globalThis, 'location');
+  Object.defineProperty(globalThis, 'location', {
+    configurable: true,
+    value: { hostname: 'focuslab.cv' },
+  });
+  try {
+    assert.equal(getHelperDownloadUrl('darwin'), '/downloads/FocusLab-Wallpaper-Helper-macOS.zip');
+    assert.equal(getHelperDownloadUrl('win32'), '/downloads/FocusLab-Wallpaper-Helper-Windows-x64.zip');
+  } finally {
+    if (previousLocation) Object.defineProperty(globalThis, 'location', previousLocation);
+    else delete (globalThis as { location?: unknown }).location;
+  }
+});
+
+test('helper download environment overrides remain supported', () => {
+  assert.equal(
+    getHelperDownloadUrl('darwin', { VITE_HELPER_MAC_URL: 'https://downloads.example.test/mac.zip' }),
+    'https://downloads.example.test/mac.zip',
+  );
+  assert.equal(
+    getHelperDownloadUrl('win32', { VITE_FOCUSLAB_WINDOWS_HELPER_URL: 'https://downloads.example.test/windows.zip' }),
+    'https://downloads.example.test/windows.zip',
+  );
+  assert.equal(
+    getHelperDownloadUrl('darwin', { VITE_HELPER_MAC_URL: '  ' }),
+    '/downloads/FocusLab-Wallpaper-Helper-macOS.zip',
+  );
+});

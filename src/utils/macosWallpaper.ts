@@ -58,25 +58,26 @@ const LOCAL_HELPER_DOWNLOADS = {
   darwin: '/downloads/FocusLab-Wallpaper-Helper-macOS.zip',
   win32: '/downloads/FocusLab-Wallpaper-Helper-Windows-x64.zip',
 } as const;
-export const HELPER_RELEASE_DOWNLOADS = {
-  darwin: 'https://github.com/xiangluffy/paper-shaders-studio/releases/latest/download/FocusLab-Wallpaper-Helper-macOS.zip',
-  win32: 'https://github.com/xiangluffy/paper-shaders-studio/releases/latest/download/FocusLab-Wallpaper-Helper-Windows-x64.zip',
-} as const;
+
+type HelperDownloadEnv = {
+  VITE_HELPER_MAC_URL?: string;
+  VITE_FOCUSLAB_MAC_HELPER_URL?: string;
+  VITE_HELPER_WIN_URL?: string;
+  VITE_FOCUSLAB_WINDOWS_HELPER_URL?: string;
+};
 
 /**
  * Local helper artifacts are the default so an offline share package works.
  * A deployment can override either URL at build time without changing the UI.
  */
-export function getHelperDownloadUrl(platform: string): string | null {
+export function getHelperDownloadUrl(platform: string, env?: HelperDownloadEnv): string | null {
+  const resolvedEnv = env || (import.meta.env as unknown as HelperDownloadEnv | undefined) || {};
   const configured = platform === 'darwin'
-    ? (import.meta.env?.VITE_HELPER_MAC_URL || import.meta.env?.VITE_FOCUSLAB_MAC_HELPER_URL)
+    ? (resolvedEnv.VITE_HELPER_MAC_URL || resolvedEnv.VITE_FOCUSLAB_MAC_HELPER_URL)
     : platform === 'win32'
-      ? (import.meta.env?.VITE_HELPER_WIN_URL || import.meta.env?.VITE_FOCUSLAB_WINDOWS_HELPER_URL)
+      ? (resolvedEnv.VITE_HELPER_WIN_URL || resolvedEnv.VITE_FOCUSLAB_WINDOWS_HELPER_URL)
       : undefined;
   if (typeof configured === 'string' && configured.trim()) return configured.trim();
-  if (typeof location !== 'undefined' && location.hostname !== '127.0.0.1' && location.hostname !== 'localhost') {
-    return platform === 'darwin' || platform === 'win32' ? HELPER_RELEASE_DOWNLOADS[platform] : null;
-  }
   return platform === 'darwin' || platform === 'win32' ? LOCAL_HELPER_DOWNLOADS[platform] : null;
 }
 
