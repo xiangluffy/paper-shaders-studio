@@ -39,12 +39,16 @@
   document.head.appendChild(style);
   document.body.classList.add("studio-embed");
 
-  var exportMode = new URLSearchParams(location.search).get("export") === "1";
+  var urlParams = new URLSearchParams(location.search);
+  var exportMode = urlParams.get("export") === "1";
+  var exportWidth = Number(urlParams.get("width")) || 0;
+  var exportHeight = Number(urlParams.get("height")) || 0;
   var nativeUI = false;
   var baseLoop = 7.5;
   var bridgeActive = null;
   var currentSpeed = 0.8;
   var pendingApply = null;
+  var appliedPresetId = null;
   var studioBaselineId = null;
   var studioBaseline = null;
 
@@ -60,8 +64,8 @@
   function resizeFullBleed() {
     var canvas = document.getElementById("view");
     var boot = document.getElementById("canvas-boot");
-    var w = Math.max(320, window.innerWidth);
-    var h = Math.max(180, window.innerHeight);
+    var w = exportMode && exportWidth > 0 ? exportWidth : Math.max(320, window.innerWidth);
+    var h = exportMode && exportHeight > 0 ? exportHeight : Math.max(180, window.innerHeight);
     if (canvas) {
       canvas.style.width = w + "px";
       canvas.style.height = h + "px";
@@ -72,8 +76,8 @@
     }
     if (window.Engine && Engine.isReady() && !Engine.isLost()) {
       var dpr = exportMode ? 1 : Math.min(window.devicePixelRatio || 1, 1.5);
-      var bufW = 2 * Math.round((w * dpr) / 2);
-      var bufH = 2 * Math.round((h * dpr) / 2);
+      var bufW = exportMode && exportWidth > 0 ? exportWidth : 2 * Math.round((w * dpr) / 2);
+      var bufH = exportMode && exportHeight > 0 ? exportHeight : 2 * Math.round((h * dpr) / 2);
       Engine.setMaxFps(60);
       Engine.setSize(bufW, bufH);
       if (typeof updateMeta === "function") updateMeta();
@@ -124,6 +128,9 @@
     if (!window.P) {
       pendingApply = cfg;
       return;
+    }
+    if (typeof cfg.presetId === "string" && cfg.presetId) {
+      appliedPresetId = cfg.presetId;
     }
     if (typeof cfg.mode === "number") {
       P.mode = cfg.mode;
@@ -282,8 +289,10 @@
       if (gl) gl.finish();
     },
     currentPhase: function () { return Engine.currentPhase(); },
-    isReady: function () {
-      return !!(window.Engine && Engine.isReady());
+    isReady: function (expectedPresetId) {
+      if (!(window.Engine && Engine.isReady())) return false;
+      if (expectedPresetId && appliedPresetId !== expectedPresetId) return false;
+      return true;
     }
   };
 

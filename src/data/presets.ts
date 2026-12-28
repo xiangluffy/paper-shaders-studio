@@ -204,7 +204,7 @@ export function buildProceduralTextureUri(
     return (
       'data:image/svg+xml;utf8,' +
       encodeURIComponent(
-        `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+        `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="1024" height="1024">
           <defs>
             <radialGradient id="core" cx="50%" cy="50%" r="50%">
               <stop offset="0%" stop-color="#ffffff" stop-opacity="1"/>
@@ -224,7 +224,7 @@ export function buildProceduralTextureUri(
     return (
       'data:image/svg+xml;utf8,' +
       encodeURIComponent(
-        `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 576" width="1024" height="576">
+        `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 576" width="2048" height="1152">
           <defs>
             <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
               <stop offset="0%" stop-color="${bg}"/>
@@ -256,7 +256,7 @@ export function buildProceduralTextureUri(
     return (
       'data:image/svg+xml;utf8,' +
       encodeURIComponent(
-        `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 576" width="1024" height="576">
+        `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 576" width="2048" height="1152">
           <defs>
             <linearGradient id="base" x1="0%" y1="100%" x2="100%" y2="0%">
               <stop offset="0%" stop-color="${bg}"/>
@@ -282,7 +282,7 @@ export function buildProceduralTextureUri(
     return (
       'data:image/svg+xml;utf8,' +
       encodeURIComponent(
-        `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 576" width="1024" height="576">
+        `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 576" width="2048" height="1152">
           <defs>
             <linearGradient id="sea" x1="0%" y1="0%" x2="0%" y2="100%">
               <stop offset="0%" stop-color="${bg}"/>
@@ -310,7 +310,7 @@ export function buildProceduralTextureUri(
   return (
     'data:image/svg+xml;utf8,' +
     encodeURIComponent(
-      `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 576" width="1024" height="576">
+      `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 576" width="2048" height="1152">
         <defs>
           <linearGradient id="sky" x1="0%" y1="0%" x2="100%" y2="100%">
             <stop offset="0%" stop-color="${bg}"/>

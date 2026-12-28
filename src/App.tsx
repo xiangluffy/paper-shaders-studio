@@ -27,6 +27,7 @@ import {
 import {
   capturePngFrame,
   computeLoopCycleDuration,
+  resolveRecommendedResolution,
   startLoopVideoRecording,
   triggerDownload,
   type ExportProgress,
@@ -88,7 +89,7 @@ export default function App() {
     saveStudioStorage(store);
   }, [store]);
 
-  const { viewMode, activePresetId, activeFavoriteId, resolution } = store.session;
+  const { viewMode, activePresetId, activeFavoriteId, resolution, resolutionManual } = store.session;
 
   const activeFavorite = useMemo(
     () =>
@@ -1043,9 +1044,30 @@ export default function App() {
   const handleChangeResolution = useCallback((res: ExportResolution) => {
     setStore((prev) => ({
       ...prev,
-      session: { ...prev.session, resolution: res },
+      session: { ...prev.session, resolution: res, resolutionManual: true },
     }));
   }, []);
+
+  // Auto-match default resolution to target physical display width (> 1920 => 4K)
+  // while never overwriting an explicit manual choice by the user.
+  useEffect(() => {
+    if (resolutionManual) return;
+    const recommended = resolveRecommendedResolution({
+      displays: macosStatus.displays,
+      displayTarget,
+    });
+    if (recommended !== resolution) {
+      setStore((prev) => {
+        if (prev.session.resolutionManual || prev.session.resolution === recommended) {
+          return prev;
+        }
+        return {
+          ...prev,
+          session: { ...prev.session, resolution: recommended, resolutionManual: false },
+        };
+      });
+    }
+  }, [resolutionManual, resolution, macosStatus.displays, displayTarget]);
 
   const displayTitle = activeFavorite
     ? activeFavorite.title
@@ -1279,7 +1301,7 @@ export default function App() {
           speed: cycleInfo.effectiveSpeed,
           engine: preset.engine,
           presetSlug: activeFavorite ? activeFavorite.title : `${preset.codeName}-${preset.label}`,
-          resolution: '1080p',
+          resolution,
           download: false,
         });
         if (abort.signal.aborted) throw new Error('CANCELLED');

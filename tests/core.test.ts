@@ -5,7 +5,8 @@ test('custom loop duration keeps 3–60 seconds and exact frame count while auto
   const input = { engine: 'paper' as const, speed: 1 };
   assert.equal(computeLoopCycleDuration({ ...input, customDurationSec: 1 }).cycleSec, 3);
   assert.equal(computeLoopCycleDuration({ ...input, customDurationSec: 90 }).cycleSec, 60);
-  assert.equal(computeLoopCycleDuration({ ...input, customDurationSec: 7 }).totalFrames, 210);
+  assert.equal(computeLoopCycleDuration({ ...input, customDurationSec: 7 }).totalFrames, 420);
+  assert.equal(computeLoopCycleDuration({ ...input, customDurationSec: 7, fps: 30 }).totalFrames, 210);
   assert.equal(computeLoopCycleDuration({ ...input, customDurationSec: null }).cycleSec, 12);
 });
 import * as Paper from '@paper-design/shaders-react';
@@ -24,14 +25,19 @@ import {
 } from '../src/data/presets';
 import { getParamSchemaForPreset } from '../src/data/paramSchemas';
 import {
+  EXPORT_FPS,
+  HELPER_MAX_VIDEO_BYTES,
   RESOLUTION_SPECS,
+  SAFE_MAX_VIDEO_BYTES,
   computeLoopCycleDuration,
+  computeSafeVideoBitrate,
   computeUnidirectionalSample,
   detectContainer,
   drawCenterCover,
   pixelDifference,
   pixelStats,
   resolveLoopStrategy,
+  resolveRecommendedResolution,
 } from '../src/utils/exporter';
 import {
   STORAGE_KEY,
@@ -460,6 +466,7 @@ test('toggleFavoriteRecipe deduplicates identical recipes (toggles unfavorite) a
 });
 
 test('PNG and video target dimensions remain exact independent of viewport/DPR', () => {
+  assert.equal(EXPORT_FPS, 60);
   assert.deepEqual(
     [RESOLUTION_SPECS['1080p'].width, RESOLUTION_SPECS['1080p'].height],
     [1920, 1080]
@@ -468,6 +475,8 @@ test('PNG and video target dimensions remain exact independent of viewport/DPR',
     [RESOLUTION_SPECS['4k'].width, RESOLUTION_SPECS['4k'].height],
     [3840, 2160]
   );
+  assert.ok(RESOLUTION_SPECS['4k'].bitrate >= 55_000_000 && RESOLUTION_SPECS['4k'].bitrate <= 80_000_000);
+  assert.ok(RESOLUTION_SPECS['1080p'].bitrate >= 24_000_000 && RESOLUTION_SPECS['1080p'].bitrate <= 32_000_000);
   let args: unknown[] = [];
   assert.equal(
     drawCenterCover(
@@ -483,6 +492,61 @@ test('PNG and video target dimensions remain exact independent of viewport/DPR',
     true
   );
   assert.deepEqual(args.slice(1), [0, 218.75, 1000, 562.5, 0, 0, 1920, 1080]);
+});
+
+test('dynamic video bitrate clamp keeps every loop duration strictly within 250 MB protocol limit', () => {
+  // Standard 10s-15s 4K loops keep full 68 Mbps target bitrate
+  assert.equal(computeSafeVideoBitrate('4k', 10), RESOLUTION_SPECS['4k'].bitrate);
+  assert.equal(computeSafeVideoBitrate('4k', 15), RESOLUTION_SPECS['4k'].bitrate);
+  assert.equal(computeSafeVideoBitrate('1080p', 15), RESOLUTION_SPECS['1080p'].bitrate);
+
+  // Max 45s loop clamps 4K bitrate below 250 MB ceiling
+  const maxLoop4kBitrate = computeSafeVideoBitrate('4k', 45);
+  assert.ok(maxLoop4kBitrate < RESOLUTION_SPECS['4k'].bitrate);
+  assert.ok((maxLoop4kBitrate * 45) / 8 <= SAFE_MAX_VIDEO_BYTES);
+  assert.ok((maxLoop4kBitrate * 45) / 8 < HELPER_MAX_VIDEO_BYTES);
+
+  // Even extreme 60s custom duration stays safely under 250 MB
+  for (const res of ['1080p', '4k'] as const) {
+    for (const sec of [3, 6, 12, 15, 30, 45, 60]) {
+      const bps = computeSafeVideoBitrate(res, sec);
+      assert.ok((bps * sec) / 8 <= SAFE_MAX_VIDEO_BYTES + 1, `${res} ${sec}s exceeded safe budget`);
+      assert.ok((bps * sec) / 8 < HELPER_MAX_VIDEO_BYTES, `${res} ${sec}s exceeded 250 MB`);
+    }
+  }
+});
+
+test('default resolution auto-matches physical display width (> 1920 => 4K) while preserving manual override', () => {
+  // Unconnected browser viewport/screen physical width
+  assert.equal(resolveRecommendedResolution({ screenWidth: 1920, devicePixelRatio: 1 }), '1080p');
+  assert.equal(resolveRecommendedResolution({ screenWidth: 1512, devicePixelRatio: 2 }), '4k');
+  assert.equal(resolveRecommendedResolution({ screenWidth: 2560, devicePixelRatio: 1.5 }), '4k');
+  assert.equal(resolveRecommendedResolution({ screenWidth: 1280, devicePixelRatio: 1.5 }), '1080p');
+
+  // Connected helper displays with all/main/specific target selection
+  const displays = [
+    { id: '1', width: 1920, isMain: true },
+    { id: '2', width: 3840, isMain: false },
+  ];
+  assert.equal(resolveRecommendedResolution({ displays, displayTarget: 'all' }), '4k');
+  assert.equal(resolveRecommendedResolution({ displays, displayTarget: 'main' }), '1080p');
+  assert.equal(resolveRecommendedResolution({ displays, displayTarget: '1' }), '1080p');
+  assert.equal(resolveRecommendedResolution({ displays, displayTarget: '2' }), '4k');
+
+  // Legacy saved 1080p is treated as manual override and never rudely overwritten
+  const mem = createMemoryStorage();
+  mem.setItem(
+    STORAGE_KEY,
+    JSON.stringify({
+      version: 2,
+      presetStates: {},
+      favorites: [],
+      session: { viewMode: 'preset', activePresetId: ALL_PRESETS[0].id, activeFavoriteId: null, resolution: '1080p' },
+    })
+  );
+  const loadedLegacy = loadStudioStorage(mem);
+  assert.equal(loadedLegacy.session.resolution, '1080p');
+  assert.equal(loadedLegacy.session.resolutionManual, true);
 });
 
 test('container magic detection validates MP4 and rejects invalid data', async () => {

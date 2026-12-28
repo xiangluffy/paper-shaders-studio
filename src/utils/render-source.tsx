@@ -67,9 +67,15 @@ export async function createExportSource(
       await new Promise(requestAnimationFrame);
       const stage = handle as WallpaperStageHandle | null;
       const canvas = stage?.getSourceCanvas();
+      const gl =
+        !previewProbe && canvas
+          ? canvas.getContext('webgl2') || canvas.getContext('webgl')
+          : null;
+      const drawingBufferExact =
+        !gl || (gl.drawingBufferWidth === width && gl.drawingBufferHeight === height);
       if (
         canvas &&
-        (previewProbe || (canvas.width === width && canvas.height === height)) &&
+        (previewProbe || (canvas.width === width && canvas.height === height && drawingBufferExact)) &&
         stage?.isReady()
       ) {
         // Warm GPU pipeline & textures before stepping frames

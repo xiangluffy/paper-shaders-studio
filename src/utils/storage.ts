@@ -6,7 +6,7 @@ import {
   type WallpaperPreset,
 } from '../data/presets';
 import { getParamSchemaForPreset } from '../data/paramSchemas';
-import type { ExportResolution } from './exporter';
+import { resolveRecommendedResolution, type ExportResolution } from './exporter';
 
 export const STORAGE_KEY = 'paper-shaders-studio:v2';
 
@@ -40,6 +40,8 @@ export interface StudioSessionState {
   activePresetId: string;
   activeFavoriteId: string | null;
   resolution: ExportResolution;
+  /** True once the user explicitly picks 1080p/4K so auto screen-matching will not overwrite it. */
+  resolutionManual?: boolean;
 }
 
 export interface StudioStorageV2 {
@@ -239,7 +241,8 @@ export function createEmptyStorage(): StudioStorageV2 {
       viewMode: 'preset',
       activePresetId: ALL_PRESETS[0].id,
       activeFavoriteId: null,
-      resolution: '4k',
+      resolution: resolveRecommendedResolution(),
+      resolutionManual: false,
     },
   };
 }
@@ -318,8 +321,16 @@ export function loadStudioStorage(storage?: StorageLike | null): StudioStorageV2
         : favorites[0]?.id ?? null;
     const viewMode =
       rawSession.viewMode === 'favorites' && favorites.length > 0 ? 'favorites' : 'preset';
+    const resolutionManual =
+      typeof rawSession.resolutionManual === 'boolean'
+        ? rawSession.resolutionManual
+        : rawSession.resolution === '1080p';
     const resolution: ExportResolution =
-      rawSession.resolution === '1080p' ? '1080p' : '4k';
+      rawSession.resolution === '1080p'
+        ? '1080p'
+        : rawSession.resolution === '4k'
+          ? '4k'
+          : resolveRecommendedResolution();
 
     return {
       version: 2,
@@ -330,6 +341,7 @@ export function loadStudioStorage(storage?: StorageLike | null): StudioStorageV2
         activePresetId,
         activeFavoriteId,
         resolution,
+        resolutionManual,
       },
     };
   } catch {

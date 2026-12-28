@@ -14,14 +14,23 @@ export type LoopStrategy =
   | 'rotation-cycle'
   | 'dual-phase-crossfade';
 
-export const EXPORT_FPS = 30;
+export const EXPORT_FPS = 60;
 export const CROSSFADE_BLEND_RATIO = 0.25;
+
+/** FocusLab Helper Protocol 1.0 hard upload ceiling (250 MB). */
+export const HELPER_MAX_VIDEO_BYTES = 250 * 1024 * 1024;
+/**
+ * Target ceiling (~91% of 250 MB) leaving ~9% safety headroom for H.264 VBR
+ * rate-control overshoot and MP4 moov/container overhead on long loop cycles.
+ */
+export const SAFE_MAX_VIDEO_BYTES = 228 * 1024 * 1024;
+export const MIN_SAFE_VIDEO_BITRATE = 8_000_000;
 
 export const RESOLUTION_SPECS = {
   '1080p': {
     width: 1920,
     height: 1080,
-    bitrate: 14_000_000,
+    bitrate: 28_000_000,
     fps: EXPORT_FPS,
     label: '1080p',
     dimensionsText: '1920×1080',
@@ -29,12 +38,65 @@ export const RESOLUTION_SPECS = {
   '4k': {
     width: 3840,
     height: 2160,
-    bitrate: 28_000_000,
+    bitrate: 68_000_000,
     fps: EXPORT_FPS,
     label: '4K',
     dimensionsText: '3840×2160',
   },
 } as const;
+
+/**
+ * Computes the effective target video bitrate, clamped so that even maximum
+ * 45s slow-speed loops remain strictly within the 250 MB helper protocol limit:
+ *   effectiveBitrate = min(targetBitrate, floor(SAFE_MAX_VIDEO_BYTES * 8 / cycleSec))
+ */
+export function computeSafeVideoBitrate(
+  resolution: ExportResolution,
+  cycleSec: number
+): number {
+  const targetBitrate = RESOLUTION_SPECS[resolution].bitrate;
+  const safeDuration = Math.max(1, Number.isFinite(cycleSec) ? cycleSec : 12);
+  const safeMaxBitrate = Math.floor((SAFE_MAX_VIDEO_BYTES * 8) / safeDuration);
+  return Math.max(MIN_SAFE_VIDEO_BITRATE, Math.min(targetBitrate, safeMaxBitrate));
+}
+
+/**
+ * Recommends 4K when the target physical display width exceeds 1920px (or when
+ * unconnected, window.screen.width * window.devicePixelRatio > 1920).
+ */
+export function resolveRecommendedResolution(opts: {
+  displays?: ReadonlyArray<{ id: string; width: number; isMain?: boolean }>;
+  displayTarget?: string;
+  screenWidth?: number;
+  devicePixelRatio?: number;
+} = {}): ExportResolution {
+  const displays = opts.displays ?? [];
+  if (displays.length > 0) {
+    const target = opts.displayTarget ?? 'all';
+    let matched = displays;
+    if (target === 'main') {
+      const main = displays.find((d) => d.isMain) ?? displays[0];
+      matched = main ? [main] : displays;
+    } else if (target !== 'all') {
+      const specific = displays.find((d) => d.id === target);
+      matched = specific ? [specific] : displays;
+    }
+    const maxWidth = matched.reduce((acc, d) => Math.max(acc, Number(d.width) || 0), 0);
+    return maxWidth > 1920 ? '4k' : '1080p';
+  }
+
+  const screenW =
+    opts.screenWidth ??
+    (typeof window !== 'undefined' && window.screen ? window.screen.width : 0);
+  const dpr =
+    opts.devicePixelRatio ??
+    (typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1);
+  const physicalWidth = screenW * dpr;
+  if (physicalWidth > 0) {
+    return physicalWidth > 1920 ? '4k' : '1080p';
+  }
+  return '4k';
+}
 
 export interface ExportProgress {
   ratio: number;
@@ -394,10 +456,18 @@ async function pickWebCodecsH264Config(
     return null;
   }
 
+  // H.264 High Profile:
+  // - 4K @ 60fps requires Level 5.2 (avc1.640034, max 2,073,600 MB/s)
+  // - 1080p @ 60fps requires Level 4.2 (avc1.64002a, max 522,240 MB/s)
+  // Both are universally hardware-decoded by macOS AVPlayer & Win11 IMFMediaEngine.
   const codecs =
     width >= 3840
-      ? ['avc1.640033', 'avc1.640034', 'avc1.4d4033', 'avc1.420033']
-      : ['avc1.640028', 'avc1.4d4028', 'avc1.420028', 'avc1.640033', 'avc1.42E01E'];
+      ? fps > 30
+        ? ['avc1.640034', 'avc1.640033', 'avc1.4d4034', 'avc1.4d4033', 'avc1.420034', 'avc1.420033']
+        : ['avc1.640033', 'avc1.640034', 'avc1.4d4033', 'avc1.420033']
+      : fps > 30
+        ? ['avc1.64002a', 'avc1.640032', 'avc1.640033', 'avc1.4d402a', 'avc1.42002a', 'avc1.640028']
+        : ['avc1.640028', 'avc1.64002a', 'avc1.4d4028', 'avc1.420028', 'avc1.640033', 'avc1.42E01E'];
 
   const accelModes: HardwareAcceleration[] = [
     'prefer-hardware',
@@ -405,28 +475,57 @@ async function pickWebCodecsH264Config(
     'prefer-software',
   ];
 
+  // Prefer quality-oriented VBR first, then fall back to minimal config if a browser rejects hints.
+  const qualityProfiles: Array<Partial<VideoEncoderConfig>> = [
+    { bitrateMode: 'variable', latencyMode: 'quality' },
+    { bitrateMode: 'variable' },
+    {},
+  ];
+
   for (const hardwareAcceleration of accelModes) {
     for (const codec of codecs) {
-      const config: VideoEncoderConfig = {
-        codec,
-        width,
-        height,
-        bitrate,
-        framerate: fps,
-        hardwareAcceleration,
-        avc: { format: 'avc' },
-      };
-      try {
-        const support = await VideoEncoder.isConfigSupported(config);
-        if (support.supported) {
-          return support.config ?? config;
+      for (const extra of qualityProfiles) {
+        const config: VideoEncoderConfig = {
+          codec,
+          width,
+          height,
+          bitrate,
+          framerate: fps,
+          hardwareAcceleration,
+          avc: { format: 'avc' },
+          ...extra,
+        };
+        try {
+          const support = await VideoEncoder.isConfigSupported(config);
+          if (support.supported) {
+            return support.config ?? config;
+          }
+        } catch {
+          // try next option
         }
-      } catch {
-        // try next codec
       }
     }
   }
   return null;
+}
+
+/** Ensures standard Rec.709 (bt709/bt709/bt709 tv range) colr metadata in the MP4 container. */
+function normalizeBt709Metadata(
+  meta?: EncodedVideoChunkMetadata
+): EncodedVideoChunkMetadata | undefined {
+  if (!meta?.decoderConfig) return meta;
+  return {
+    ...meta,
+    decoderConfig: {
+      ...meta.decoderConfig,
+      colorSpace: {
+        primaries: 'bt709',
+        transfer: 'bt709',
+        matrix: 'bt709',
+        fullRange: false,
+      },
+    },
+  };
 }
 
 async function encodeViaWebCodecsMp4(
@@ -459,7 +558,7 @@ async function encodeViaWebCodecsMp4(
   let encodeError: Error | null = null;
   const encoder = new VideoEncoder({
     output: (chunk, meta) => {
-      muxer.addVideoChunk(chunk, meta);
+      muxer.addVideoChunk(chunk, normalizeBt709Metadata(meta));
     },
     error: (err) => {
       encodeError = err instanceof Error ? err : new Error(String(err));
@@ -492,7 +591,7 @@ async function encodeViaWebCodecsMp4(
       encoder.encode(frame, { keyFrame });
       frame.close();
 
-      while (encoder.encodeQueueSize > 6) {
+      while (encoder.encodeQueueSize > 4) {
         if (signal.aborted) throw new Error('CANCELLED');
         if (encodeError) throw encodeError;
         await new Promise((r) => setTimeout(r, 4));
@@ -691,6 +790,7 @@ export function startLoopVideoRecording(
 
       let blob: Blob;
       let encoderPath: 'webcodecs-mp4' | 'ffmpeg-fallback-mp4' = 'webcodecs-mp4';
+      const targetBitrate = computeSafeVideoBitrate(opts.resolution, cycle.cycleSec);
 
       if (opts.forceFallback) {
         encoderPath = 'ffmpeg-fallback-mp4';
@@ -698,7 +798,7 @@ export function startLoopVideoRecording(
           painter,
           spec.width,
           spec.height,
-          spec.bitrate,
+          targetBitrate,
           cycle,
           abort.signal,
           opts.onProgress
@@ -709,11 +809,28 @@ export function startLoopVideoRecording(
             painter,
             spec.width,
             spec.height,
-            spec.bitrate,
+            targetBitrate,
             cycle,
             abort.signal,
             opts.onProgress
           );
+          // Safety net: if VBR overshoot ever pushed a very long noisy loop past 250 MB,
+          // re-encode once at a strictly scaled bitrate so protocol upload never fails.
+          if (blob.size > HELPER_MAX_VIDEO_BYTES && !abort.signal.aborted) {
+            const tighterBitrate = Math.max(
+              MIN_SAFE_VIDEO_BITRATE,
+              Math.floor(targetBitrate * (SAFE_MAX_VIDEO_BYTES / blob.size) * 0.92)
+            );
+            blob = await encodeViaWebCodecsMp4(
+              painter,
+              spec.width,
+              spec.height,
+              tighterBitrate,
+              cycle,
+              abort.signal,
+              opts.onProgress
+            );
+          }
         } catch (err) {
           const msg = err instanceof Error ? err.message : String(err);
           if (msg === 'CANCELLED' || abort.signal.aborted) throw new Error('CANCELLED');
@@ -723,7 +840,7 @@ export function startLoopVideoRecording(
             painter,
             spec.width,
             spec.height,
-            spec.bitrate,
+            targetBitrate,
             cycle,
             abort.signal,
             opts.onProgress

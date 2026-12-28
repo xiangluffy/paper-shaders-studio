@@ -167,15 +167,19 @@ final class DesktopPlayerSlot {
     private var observation: NSKeyValueObservation?
     private var disposed = false
     init(screen: NSScreen, videoURL: URL, failure: @escaping (String) -> Void) {
+        let scale = max(1.0, screen.backingScaleFactor)
         let win = NSWindow(contentRect: screen.frame, styleMask: [.borderless], backing: .buffered, defer: false)
         win.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopWindow)))
         win.ignoresMouseEvents = true; win.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle, .fullScreenAuxiliary]
         win.isOpaque = true; win.backgroundColor = .black; win.hasShadow = false; win.canHide = false; win.isReleasedWhenClosed = false
-        let view = NSView(frame: NSRect(origin: .zero, size: screen.frame.size)); view.wantsLayer = true; view.layer?.backgroundColor = NSColor.black.cgColor; win.contentView = view
+        let view = NSView(frame: NSRect(origin: .zero, size: screen.frame.size)); view.wantsLayer = true
+        view.layer?.backgroundColor = NSColor.black.cgColor; view.layer?.contentsScale = scale; win.contentView = view
         let item = AVPlayerItem(url: videoURL), queue = AVQueuePlayer()
         queue.isMuted = true; queue.actionAtItemEnd = .none; queue.preventsDisplaySleepDuringVideoPlayback = false
         let loop = AVPlayerLooper(player: queue, templateItem: item), playerLayer = AVPlayerLayer(player: queue)
-        playerLayer.frame = view.bounds; playerLayer.autoresizingMask = [.layerWidthSizable, .layerHeightSizable]
+        playerLayer.frame = view.bounds; playerLayer.contentsScale = scale; playerLayer.isOpaque = true
+        playerLayer.minificationFilter = .trilinear; playerLayer.magnificationFilter = .linear
+        playerLayer.autoresizingMask = [.layerWidthSizable, .layerHeightSizable]
         playerLayer.videoGravity = .resizeAspectFill; playerLayer.backgroundColor = NSColor.black.cgColor; view.layer?.addSublayer(playerLayer)
         window = win; player = queue; looper = loop; layer = playerLayer
         observation = loop.observe(\.status, options: [.new]) { loop, _ in
@@ -202,7 +206,14 @@ final class DesktopPlayerSlot {
         }
         poll()
     }
-    func updateFrame(_ screen: NSScreen) { window.setFrame(screen.frame, display: true); layer.frame = window.contentView?.bounds ?? .zero }
+    func updateFrame(_ screen: NSScreen) {
+        let scale = max(1.0, screen.backingScaleFactor)
+        window.setFrame(screen.frame, display: true)
+        window.contentView?.frame = NSRect(origin: .zero, size: screen.frame.size)
+        window.contentView?.layer?.contentsScale = scale
+        layer.contentsScale = scale
+        layer.frame = window.contentView?.bounds ?? .zero
+    }
     func tearDown() { disposed = true; observation = nil; player.pause(); looper.disableLooping(); player.removeAllItems(); layer.removeFromSuperlayer(); window.orderOut(nil); window.close() }
 }
 

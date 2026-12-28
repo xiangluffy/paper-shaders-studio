@@ -66,7 +66,7 @@ export interface LumenLiveSnapshot {
 
 export interface WallpaperStageHandle {
   getSourceCanvas: () => HTMLCanvasElement | null;
-  isReady: () => boolean;
+  isReady: (expectedPresetId?: string) => boolean;
   renderAt: (seconds: number, phase: number) => void;
   currentTime: () => number;
   openLumenNativeExport: (kind?: 'video' | 'png' | 'gif') => void;
@@ -116,7 +116,7 @@ interface LumenStudioAPI {
   setNativeUI: (show: boolean) => void;
   openNativeExport: (kind?: 'video' | 'png' | 'gif') => void;
   getCanvas: () => HTMLCanvasElement | null;
-  isReady: () => boolean;
+  isReady: (expectedPresetId?: string) => boolean;
   renderAt: (phase: number) => void;
   currentPhase: () => number;
 }
@@ -222,6 +222,22 @@ function PaperShaderView({
     () => ({ ...preset.params, ...customParams }),
     [preset.params, customParams]
   );
+
+  // Enforce exact target pixel budget during export even for upstream wrappers
+  // (e.g. Waves) that omit forwarding maxPixelCount to ShaderMount.
+  useEffect(() => {
+    if (!maxPixels) return;
+    const element = wrapper.current?.querySelector('[data-paper-shader]') as
+      | (HTMLElement & {
+          paperShaderMount?: {
+            setMaxPixelCount?: (value: number) => void;
+            setMinPixelRatio?: (value: number) => void;
+          };
+        })
+      | null;
+    element?.paperShaderMount?.setMinPixelRatio?.(1);
+    element?.paperShaderMount?.setMaxPixelCount?.(maxPixels);
+  }, [preset.component, maxPixels]);
 
   // Continuous unidirectional rotation for pure rotational materials (matches 0° -> 360° export)
   useEffect(() => {
@@ -577,7 +593,7 @@ export const WallpaperStage = forwardRef<WallpaperStageHandle, WallpaperStagePro
           return stageRef.current?.querySelector('canvas') ?? null;
         },
         isReady() {
-          if (preset.engine === 'lumen') return Boolean(getLumenAPI()?.isReady());
+          if (preset.engine === 'lumen') return Boolean(getLumenAPI()?.isReady(preset.id));
           if (preset.engine === 'cosmos') {
             return Boolean(nativeCtrlRef.current?.isReady());
           }
