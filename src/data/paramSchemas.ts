@@ -383,6 +383,9 @@ export const COSMOS_SPACE_PARAM_SCHEMA: ParamFieldSchema[] = [
 ];
 
 export function getParamSchemaForPreset(preset: WallpaperPreset): ParamFieldSchema[] {
+  if (preset.engine === 'static') {
+    return [];
+  }
   if (preset.engine === 'paper') {
     return PAPER_PARAM_SCHEMAS[preset.component];
   }

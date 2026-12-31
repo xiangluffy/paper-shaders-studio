@@ -9,6 +9,9 @@ test('custom loop duration keeps 3–60 seconds and exact frame count while auto
   assert.equal(computeLoopCycleDuration({ ...input, customDurationSec: 7, fps: 30 }).totalFrames, 210);
   assert.equal(computeLoopCycleDuration({ ...input, customDurationSec: null }).cycleSec, 12);
 });
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
 import * as Paper from '@paper-design/shaders-react';
 import {
   ALL_PRESETS,
@@ -19,8 +22,11 @@ import {
   PAPER_COLOR_MAX,
   PAPER_PRESETS,
   PRESET_BY_ID,
+  STATIC_WALLPAPER_PRESETS,
   buildProceduralTextureUri,
   generateHarmoniousPalette,
+  getPresetDisplayTitle,
+  isStaticPreset,
   resizePalette,
 } from '../src/data/presets';
 import { getParamSchemaForPreset } from '../src/data/paramSchemas';
@@ -34,6 +40,8 @@ import {
   computeUnidirectionalSample,
   detectContainer,
   drawCenterCover,
+  exportStaticWallpaperPng,
+  isPngBytes,
   pixelDifference,
   pixelStats,
   resolveLoopStrategy,
@@ -72,17 +80,18 @@ function createMemoryStorage(): StorageLike {
   };
 }
 
-test('132 unique presets map to real upstream exports, all 9 LUMEN modes, 3 Gradient meshes and 6 Cosmos presets', () => {
-  assert.equal(ALL_PRESETS.length, 132);
-  assert.equal(new Set(ALL_PRESETS.map((p) => p.id)).size, 132);
+test('134 unique presets map to real upstream exports, all 9 LUMEN modes, 3 Gradient meshes, 6 Cosmos presets and 2 Static 4K wallpapers', () => {
+  assert.equal(ALL_PRESETS.length, 134);
+  assert.equal(new Set(ALL_PRESETS.map((p) => p.id)).size, 134);
   assert.deepEqual(
     [
       PAPER_PRESETS.length,
       LUMEN_PRESETS.length,
       GRADIENT_PRESETS.length,
       COSMOS_PRESETS.length,
+      STATIC_WALLPAPER_PRESETS.length,
     ],
-    [96, 18, 12, 6]
+    [96, 18, 12, 6, 2]
   );
   assert.equal(new Set(PAPER_PRESETS.map((p) => p.component)).size, 23);
   for (const p of PAPER_PRESETS) assert.ok(Paper[p.component], p.component);
@@ -98,9 +107,169 @@ test('132 unique presets map to real upstream exports, all 9 LUMEN modes, 3 Grad
     new Set(COSMOS_PRESETS.map((p) => p.cosmosMode)),
     new Set(['aurora', 'starfield', 'nebula', 'singularity'])
   );
-  for (const engine of ['paper', 'lumen', 'gradient', 'cosmos'] as const) {
+  for (const engine of ['paper', 'lumen', 'gradient', 'cosmos', 'static'] as const) {
     assert.equal(ALL_PRESETS[ENGINE_META[engine].firstIndex].engine, engine);
   }
+  assert.equal(ENGINE_META.static.label, '静态壁纸');
+  assert.equal(ENGINE_META.static.count, 2);
+  assert.equal(ENGINE_META.static.firstIndex, 132);
+
+  // Every single preset has a matching offline WebP thumbnail (134/134)
+  for (const preset of ALL_PRESETS) {
+    const thumbPath = path.join(process.cwd(), 'public', 'thumbnails', `${preset.id}.webp`);
+    assert.ok(fs.existsSync(thumbPath), `Missing thumbnail: ${thumbPath}`);
+    assert.ok(fs.statSync(thumbPath).size > 512, `Empty thumbnail: ${thumbPath}`);
+  }
+});
+
+test('static wallpaper category metadata, Chinese/English search, favorites, and localStorage compatibility', () => {
+  const oled = PRESET_BY_ID['static-dream-funk-oled'];
+  const ambient = PRESET_BY_ID['static-dream-funk-ambient'];
+  assert.ok(oled && isStaticPreset(oled));
+  assert.ok(ambient && isStaticPreset(ambient));
+
+  assert.equal(oled.label, '梦幻放克 · 无界黑');
+  assert.equal(oled.subtitle, 'DREAM FUNK');
+  assert.equal(getPresetDisplayTitle(oled), '梦幻放克 · 无界黑');
+  assert.deepEqual(oled.colors, ['#000000', '#FFFFFF', '#67C6FF']);
+  assert.equal(oled.imageSrc, '/wallpapers/static/dream-funk-oled.png');
+  assert.equal(oled.naturalWidth, 3840);
+  assert.equal(oled.naturalHeight, 2160);
+
+  assert.equal(ambient.label, '梦幻放克 · 午夜蓝');
+  assert.equal(ambient.subtitle, 'DREAM FUNK');
+  assert.equal(getPresetDisplayTitle(ambient), '梦幻放克 · 午夜蓝');
+  assert.deepEqual(ambient.colors, ['#05080E', '#45ABF5', '#E8F4FF']);
+  assert.equal(ambient.imageSrc, '/wallpapers/static/dream-funk-ambient.png');
+  assert.equal(ambient.naturalWidth, 3840);
+  assert.equal(ambient.naturalHeight, 2160);
+
+  // Search matches both Chinese ("梦幻放克") and English ("DREAM FUNK")
+  const searchStatic = (q: string) => {
+    const needle = q.trim().toLowerCase();
+    return ALL_PRESETS.filter((p) => {
+      const extra =
+        p.engine === 'static'
+          ? `${p.subtitle ?? ''} ${(p.searchKeywords ?? []).join(' ')}`
+          : '';
+      return `${p.codeName} ${p.label} ${p.group} ${p.engine} ${extra}`.toLowerCase().includes(needle);
+    });
+  };
+  assert.deepEqual(searchStatic('梦幻放克').map((p) => p.id), [oled.id, ambient.id]);
+  assert.deepEqual(searchStatic('DREAM FUNK').map((p) => p.id), [oled.id, ambient.id]);
+  assert.deepEqual(searchStatic('无界黑').map((p) => p.id), [oled.id]);
+  assert.ok(searchStatic('午夜蓝').some((p) => p.id === ambient.id));
+  assert.deepEqual(searchStatic('梦幻放克 · 午夜蓝').map((p) => p.id), [ambient.id]);
+
+  // Static favorites & localStorage round-trip + backward compatibility with pre-static V2 storage
+  const mem = createMemoryStorage();
+  let store = createEmptyStorage();
+  const added = toggleFavoriteRecipe(store, oled, getDefaultTuningState(oled));
+  assert.equal(added.action, 'added');
+  assert.equal(added.recipe.engine, 'static');
+  assert.equal(added.recipe.title, '梦幻放克 · 无界黑');
+  store = {
+    ...added.data,
+    session: { ...added.data.session, activePresetId: ambient.id },
+  };
+  saveStudioStorage(store, mem);
+
+  const reloaded = loadStudioStorage(mem);
+  assert.equal(reloaded.session.activePresetId, ambient.id);
+  assert.equal(reloaded.favorites.length, 1);
+  assert.equal(reloaded.favorites[0].presetId, oled.id);
+  assert.equal(reloaded.favorites[0].engine, 'static');
+
+  // Toggle favorite again removes it cleanly
+  const removed = toggleFavoriteRecipe(reloaded, oled, getDefaultTuningState(oled));
+  assert.equal(removed.action, 'removed');
+  assert.equal(removed.data.favorites.length, 0);
+});
+
+test('exportStaticWallpaperPng passes through exact 4K original PNG bytes and scales 1080p offscreen', async () => {
+  const cases = [
+    {
+      presetId: 'static-dream-funk-oled',
+      file: path.join(process.cwd(), 'public/wallpapers/static/dream-funk-oled.png'),
+      expectedBytes: 1_601_865,
+      expectedSha256: '9a531b6c3bf704dd3eb4891dd6d231a89351134ff611a7da16ba673bc335343f',
+    },
+    {
+      presetId: 'static-dream-funk-ambient',
+      file: path.join(process.cwd(), 'public/wallpapers/static/dream-funk-ambient.png'),
+      expectedBytes: 5_024_330,
+      expectedSha256: '10f16cc65fcc3273600ca1de63bb8c43dabe58d7021ed001ca30c345fe35d62a',
+    },
+  ];
+
+  for (const item of cases) {
+    const preset = PRESET_BY_ID[item.presetId];
+    assert.ok(preset && isStaticPreset(preset));
+    const diskBytes = fs.readFileSync(item.file);
+    assert.equal(diskBytes.byteLength, item.expectedBytes);
+    assert.equal(isPngBytes(diskBytes), true);
+    const diskSha = crypto.createHash('sha256').update(diskBytes).digest('hex');
+    assert.equal(diskSha, item.expectedSha256);
+
+    const fakeFetch = (async () =>
+      new Response(diskBytes, { status: 200, headers: { 'Content-Type': 'image/png' } })) as typeof fetch;
+
+    // 4K export must pass through exact original PNG bytes without invoking resizer
+    let resizeCalled = false;
+    const res4k = await exportStaticWallpaperPng({
+      imageSrc: preset.imageSrc,
+      presetSlug: preset.id.replace(/^static-/, ''),
+      resolution: '4k',
+      download: false,
+      fetchImpl: fakeFetch,
+      resizeToPngBlob: async () => {
+        resizeCalled = true;
+        throw new Error('4K must not re-encode');
+      },
+    });
+    assert.equal(resizeCalled, false);
+    assert.equal(res4k.passthrough, true);
+    assert.equal(res4k.width, 3840);
+    assert.equal(res4k.height, 2160);
+    assert.equal(res4k.bytes, item.expectedBytes);
+    const exportedBuf = Buffer.from(await res4k.blob.arrayBuffer());
+    assert.equal(crypto.createHash('sha256').update(exportedBuf).digest('hex'), item.expectedSha256);
+
+    // 1080p export invokes offscreen scaler with exact 1920x1080 dimensions
+    let capturedDims: [number, number] | null = null;
+    const fake1080pPng = new Blob([new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3])], {
+      type: 'image/png',
+    });
+    const res1080 = await exportStaticWallpaperPng({
+      imageSrc: preset.imageSrc,
+      presetSlug: preset.id.replace(/^static-/, ''),
+      resolution: '1080p',
+      download: false,
+      fetchImpl: fakeFetch,
+      resizeToPngBlob: async (sourceBlob, w, h) => {
+        assert.equal(sourceBlob.size, item.expectedBytes);
+        capturedDims = [w, h];
+        return fake1080pPng;
+      },
+    });
+    assert.deepEqual(capturedDims, [1920, 1080]);
+    assert.equal(res1080.passthrough, false);
+    assert.equal(res1080.width, 1920);
+    assert.equal(res1080.height, 1080);
+    assert.equal(res1080.bytes, fake1080pPng.size);
+    assert.ok(res1080.filename.endsWith('-1080p.png'));
+  }
+
+  // Invalid / non-PNG response is rejected
+  await assert.rejects(
+    exportStaticWallpaperPng({
+      imageSrc: '/wallpapers/static/missing.png',
+      presetSlug: 'missing',
+      resolution: '4k',
+      download: false,
+      fetchImpl: (async () => new Response('<html>404</html>', { status: 200 })) as typeof fetch,
+    })
+  );
 });
 
 test('color capability enforces min >= 2 and exact upstream max per shader component', () => {
@@ -121,6 +290,9 @@ test('color capability enforces min >= 2 and exact upstream max per shader compo
       assert.equal(cap.max, 4);
     } else if (preset.engine === 'cosmos') {
       assert.equal(cap.max, 5);
+    } else if (preset.engine === 'static') {
+      assert.equal(cap.max, 3);
+      assert.equal(cap.fixed, true);
     } else {
       assert.equal(cap.max, 3);
     }
@@ -245,10 +417,14 @@ test('unidirectional dual-phase crossfade closes seamlessly without reversal', (
   }
 });
 
-test('all 132 presets expose real open-source / shader parameter schemas, persist isolated favorites, and ignore legacy removed engines', () => {
+test('all 134 presets expose expected parameter schemas, persist isolated favorites, and ignore legacy removed engines', () => {
   for (const preset of ALL_PRESETS) {
     const schema = getParamSchemaForPreset(preset);
-    assert.ok(schema.length >= 2, `${preset.id} should have real param controls`);
+    if (preset.engine === 'static') {
+      assert.equal(schema.length, 0, `${preset.id} static preset should not expose dynamic params`);
+    } else {
+      assert.ok(schema.length >= 2, `${preset.id} should have real param controls`);
+    }
     const def = getDefaultTuningState(preset);
     assert.equal(isTuningStateModified(preset, def), false, preset.id);
   }

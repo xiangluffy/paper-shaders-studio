@@ -19,7 +19,12 @@ import {
   type WallpaperPreset,
 } from '../data/presets';
 import type { FavoriteRecipe, WallpaperTuningState } from '../utils/storage';
-import { buildFallbackGradient, getPresetThumbnailUrl } from '../utils/thumbnails';
+import {
+  buildFallbackGradient,
+  buildThumbnailRetrySrc,
+  getPresetThumbnailUrl,
+  nextThumbnailRetryAction,
+} from '../utils/thumbnails';
 
 export type DrawerFilterTab = 'all' | 'favorites' | EngineId;
 
@@ -53,24 +58,66 @@ function ThumbnailImage({
   colorBack: string;
   colors: string[];
 }) {
+  const [attempt, setAttempt] = useState(0);
+  const [waitingRetry, setWaitingRetry] = useState(false);
   const [failed, setFailed] = useState(false);
+  const retryTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
+    if (retryTimerRef.current !== null) {
+      window.clearTimeout(retryTimerRef.current);
+      retryTimerRef.current = null;
+    }
+    setAttempt(0);
+    setWaitingRetry(false);
     setFailed(false);
+    return () => {
+      if (retryTimerRef.current !== null) {
+        window.clearTimeout(retryTimerRef.current);
+        retryTimerRef.current = null;
+      }
+    };
   }, [src]);
+
+  const effectiveSrc = buildThumbnailRetrySrc(src, attempt);
 
   return (
     <div
       className="relative aspect-video w-full overflow-hidden rounded-lg bg-[#090E18]"
       style={{ background: buildFallbackGradient(colorBack, colors) }}
     >
-      {!failed && (
+      {!failed && !waitingRetry && (
         <img
-          src={src}
+          key={`${src}#${attempt}`}
+          src={effectiveSrc}
           alt={alt}
           loading="lazy"
           decoding="async"
-          onError={() => setFailed(true)}
+          onLoad={() => {
+            if (retryTimerRef.current !== null) {
+              window.clearTimeout(retryTimerRef.current);
+              retryTimerRef.current = null;
+            }
+            setWaitingRetry(false);
+            setFailed(false);
+          }}
+          onError={() => {
+            const decision = nextThumbnailRetryAction(src, attempt);
+            if (!decision.shouldRetry) {
+              setWaitingRetry(false);
+              setFailed(true);
+              return;
+            }
+            setWaitingRetry(true);
+            if (retryTimerRef.current !== null) {
+              window.clearTimeout(retryTimerRef.current);
+            }
+            retryTimerRef.current = window.setTimeout(() => {
+              retryTimerRef.current = null;
+              setAttempt(decision.nextAttempt);
+              setWaitingRetry(false);
+            }, decision.delayMs);
+          }}
           className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.015]"
         />
       )}
@@ -139,6 +186,7 @@ export function PresetDrawer({
     { id: 'lumen', label: 'LUMEN', count: ENGINE_META.lumen.count },
     { id: 'gradient', label: 'Gradient', count: ENGINE_META.gradient.count },
     { id: 'cosmos', label: '深空', count: ENGINE_META.cosmos.count },
+    { id: 'static', label: ENGINE_META.static.label, count: ENGINE_META.static.count },
     { id: 'favorites', label: '★ 收藏', count: favorites.length },
     { id: 'all', label: '全部', count: ALL_PRESETS.length },
   ];
@@ -158,7 +206,11 @@ export function PresetDrawer({
     ALL_PRESETS.forEach((preset, globalIndex) => {
       if (filterTab !== 'all' && preset.engine !== filterTab) return;
       if (q) {
-        const haystack = `${preset.codeName} ${preset.label} ${preset.group} ${preset.engine}`.toLowerCase();
+        const extra =
+          preset.engine === 'static'
+            ? `${preset.subtitle ?? ''} ${(preset.searchKeywords ?? []).join(' ')}`
+            : '';
+        const haystack = `${preset.codeName} ${preset.label} ${preset.group} ${preset.engine} ${extra}`.toLowerCase();
         if (!haystack.includes(q)) return;
       }
       let list = groupMap.get(preset.group);
@@ -211,11 +263,11 @@ export function PresetDrawer({
       <section
         role="dialog"
         aria-label="预设快选抽屉"
-        className="studio-glass-drawer animate-[helperGuideIn_150ms_cubic-bezier(0.16,1,0.3,1)] fixed inset-x-0 bottom-[104px] z-40 mx-auto flex max-h-[64vh] w-[min(780px,calc(100vw-32px))] flex-col overflow-hidden rounded-2xl text-slate-100"
+        className="studio-glass-drawer animate-[helperGuideIn_150ms_cubic-bezier(0.16,1,0.3,1)] fixed inset-x-0 bottom-[104px] z-40 mx-auto flex max-h-[64vh] w-[min(860px,calc(100vw-32px))] flex-col overflow-hidden rounded-2xl text-slate-100"
       >
         {/* Top bar: tabs + search + reset-all + close */}
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.08] px-3.5 py-2.5">
-          <div className="flex flex-wrap items-center gap-1" role="tablist" aria-label="按引擎筛选">
+          <div className="flex flex-wrap items-center gap-0.5" role="tablist" aria-label="按引擎筛选">
             {filterTabs.map((tab) => {
               const selected = filterTab === tab.id;
               return (
@@ -227,7 +279,7 @@ export function PresetDrawer({
                   onClick={() => {
                     setFilterTab(tab.id);
                   }}
-                  className={`cursor-pointer whitespace-nowrap rounded-full px-2.5 py-1 text-[12px] font-medium transition-all duration-150 ${
+                  className={`cursor-pointer whitespace-nowrap rounded-full px-2 py-1 text-[11.5px] font-medium transition-all duration-150 ${
                     selected
                       ? 'bg-[#3B82F6] text-white shadow-[0_2px_10px_rgba(59,130,246,0.4)]'
                       : 'text-slate-300/85 hover:bg-white/[0.06] hover:text-white'

@@ -24,7 +24,7 @@ import {
   wavesPresets,
 } from '@paper-design/shaders-react';
 
-export type EngineId = 'paper' | 'lumen' | 'gradient' | 'cosmos';
+export type EngineId = 'paper' | 'lumen' | 'gradient' | 'cosmos' | 'static';
 
 export type PaperComponentName =
   | 'MeshGradient'
@@ -129,11 +129,36 @@ export interface CosmosPreset extends BasePreset {
   cosmosParams: Record<string, number>;
 }
 
+export interface StaticWallpaperPreset extends BasePreset {
+  engine: 'static';
+  /** Public path to the 4K source PNG artwork (e.g. /wallpapers/static/dream-funk-oled.png). */
+  imageSrc: string;
+  /** Natural pixel width of the source PNG artwork. */
+  naturalWidth: number;
+  /** Natural pixel height of the source PNG artwork. */
+  naturalHeight: number;
+  /** Subtitle / series badge shown in search and metadata (e.g. DREAM FUNK). */
+  subtitle?: string;
+  /** Extensible source discriminator for curated packs or future music cover art. */
+  sourceKind?: 'curated' | 'album-cover';
+  /** Additional search tokens (Chinese/English/aliases) matched in PresetDrawer. */
+  searchKeywords?: string[];
+}
+
 export type WallpaperPreset =
   | PaperPreset
   | LumenPreset
   | GradientPreset
-  | CosmosPreset;
+  | CosmosPreset
+  | StaticWallpaperPreset;
+
+export function isStaticPreset(preset: WallpaperPreset): preset is StaticWallpaperPreset {
+  return preset.engine === 'static';
+}
+
+export function getPresetDisplayTitle(preset: WallpaperPreset): string {
+  return preset.engine === 'static' ? preset.label : `${preset.codeName} · ${preset.label}`;
+}
 
 /** Exact upstream shader color slot upper bounds (never fabricated). */
 export const PAPER_COLOR_MAX: Record<PaperComponentName, { max: number; fixed?: boolean }> = {
@@ -1477,11 +1502,50 @@ export const COSMOS_PRESETS: CosmosPreset[] = [
   },
 ];
 
+// Data-driven 4K Static Wallpaper Presets (extensible for future curated packs / album art)
+export const STATIC_WALLPAPER_PRESETS: StaticWallpaperPreset[] = [
+  {
+    id: 'static-dream-funk-oled',
+    engine: 'static',
+    group: '静态壁纸 · DREAM FUNK',
+    codeName: 'DREAM FUNK',
+    subtitle: 'DREAM FUNK',
+    label: '梦幻放克 · 无界黑',
+    imageSrc: '/wallpapers/static/dream-funk-oled.png',
+    naturalWidth: 3840,
+    naturalHeight: 2160,
+    colorBack: '#000000',
+    colors: ['#000000', '#FFFFFF', '#67C6FF'],
+    colorCapability: { min: 2, max: 3, defaultCount: 3, fixed: true },
+    defaultSpeed: 1,
+    sourceKind: 'album-cover',
+    searchKeywords: ['静态壁纸', 'DREAM FUNK', '梦幻放克', '无界黑', 'OLED', '4K', '专辑封面'],
+  },
+  {
+    id: 'static-dream-funk-ambient',
+    engine: 'static',
+    group: '静态壁纸 · DREAM FUNK',
+    codeName: 'DREAM FUNK',
+    subtitle: 'DREAM FUNK',
+    label: '梦幻放克 · 午夜蓝',
+    imageSrc: '/wallpapers/static/dream-funk-ambient.png',
+    naturalWidth: 3840,
+    naturalHeight: 2160,
+    colorBack: '#05080E',
+    colors: ['#05080E', '#45ABF5', '#E8F4FF'],
+    colorCapability: { min: 2, max: 3, defaultCount: 3, fixed: true },
+    defaultSpeed: 1,
+    sourceKind: 'album-cover',
+    searchKeywords: ['静态壁纸', 'DREAM FUNK', '梦幻放克', '午夜蓝', '氛围', '专辑卡', '4K'],
+  },
+];
+
 export const ALL_PRESETS: WallpaperPreset[] = [
   ...PAPER_PRESETS,
   ...LUMEN_PRESETS,
   ...GRADIENT_PRESETS,
   ...COSMOS_PRESETS,
+  ...STATIC_WALLPAPER_PRESETS,
 ];
 
 export const PRESET_BY_ID: Record<string, WallpaperPreset> = Object.fromEntries(
@@ -1504,6 +1568,15 @@ export const ENGINE_META: Record<EngineId, { label: string; count: number; first
     label: '深空',
     count: COSMOS_PRESETS.length,
     firstIndex: PAPER_PRESETS.length + LUMEN_PRESETS.length + GRADIENT_PRESETS.length,
+  },
+  static: {
+    label: '静态壁纸',
+    count: STATIC_WALLPAPER_PRESETS.length,
+    firstIndex:
+      PAPER_PRESETS.length +
+      LUMEN_PRESETS.length +
+      GRADIENT_PRESETS.length +
+      COSMOS_PRESETS.length,
   },
 };
 

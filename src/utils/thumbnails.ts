@@ -3,8 +3,48 @@
  * client-side favorite recipe snapshot capture (320x180 WebP q0.72).
  */
 
+export const THUMBNAIL_MAX_RETRIES = 2;
+export const THUMBNAIL_RETRY_DELAYS_MS = [350, 900] as const;
+
 export function getPresetThumbnailUrl(presetId: string): string {
   return `/thumbnails/${encodeURIComponent(presetId)}.webp`;
+}
+
+/**
+ * Returns the original URL on initial attempt (zero cache overhead), and appends a
+ * lightweight cache-busting query token on subsequent retry attempts for network/HTTP URLs.
+ */
+export function buildThumbnailRetrySrc(src: string, attempt: number): string {
+  if (attempt <= 0 || src.startsWith('data:')) return src;
+  const separator = src.includes('?') ? '&' : '?';
+  return `${src}${separator}retry=${attempt}`;
+}
+
+export interface ThumbnailRetryDecision {
+  shouldRetry: boolean;
+  nextAttempt: number;
+  delayMs: number;
+}
+
+/**
+ * Computes the next retry transition after a thumbnail `<img>` load failure.
+ * Data URLs fail immediately (no network fetch to retry); HTTP/relative paths retry
+ * up to `maxRetries` times with short exponential-like backoff before falling back.
+ */
+export function nextThumbnailRetryAction(
+  src: string,
+  attempt: number,
+  maxRetries = THUMBNAIL_MAX_RETRIES
+): ThumbnailRetryDecision {
+  if (src.startsWith('data:') || attempt >= maxRetries) {
+    return { shouldRetry: false, nextAttempt: attempt, delayMs: 0 };
+  }
+  const delayMs = THUMBNAIL_RETRY_DELAYS_MS[attempt] ?? THUMBNAIL_RETRY_DELAYS_MS[THUMBNAIL_RETRY_DELAYS_MS.length - 1];
+  return {
+    shouldRetry: true,
+    nextAttempt: attempt + 1,
+    delayMs,
+  };
 }
 
 export function buildFallbackGradient(colorBack: string, colors: string[]): string {

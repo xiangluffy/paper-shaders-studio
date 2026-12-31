@@ -45,6 +45,7 @@ import {
   type LumenPreset,
   type PaperComponentName,
   type PaperPreset,
+  type StaticWallpaperPreset,
   type WallpaperPreset,
 } from '../data/presets';
 import {
@@ -447,6 +448,75 @@ function ShaderGradientView({
   );
 }
 
+function StaticWallpaperView({
+  preset,
+  onReadyChange,
+}: {
+  preset: StaticWallpaperPreset;
+  onReadyChange: (ready: boolean) => void;
+}) {
+  const [activeSrc, setActiveSrc] = useState(preset.imageSrc);
+  const [previousSrc, setPreviousSrc] = useState<string | null>(null);
+  const [loadedSrc, setLoadedSrc] = useState<string | null>(null);
+  const imgRef = useRef<HTMLImageElement | null>(null);
+
+  useEffect(() => {
+    if (preset.imageSrc !== activeSrc) {
+      setPreviousSrc(activeSrc);
+      setActiveSrc(preset.imageSrc);
+    }
+  }, [preset.imageSrc, activeSrc]);
+
+  useEffect(() => {
+    const img = imgRef.current;
+    if (img && img.complete && img.naturalWidth > 0) {
+      setLoadedSrc(activeSrc);
+      onReadyChange(true);
+    } else {
+      onReadyChange(false);
+    }
+  }, [activeSrc, onReadyChange]);
+
+  const isCurrentLoaded = loadedSrc === activeSrc;
+
+  return (
+    <div
+      data-testid="static-wallpaper-stage"
+      className="relative h-full w-full overflow-hidden bg-[#000000]"
+    >
+      {previousSrc && !isCurrentLoaded && (
+        <img
+          src={previousSrc}
+          alt=""
+          aria-hidden="true"
+          draggable={false}
+          className="absolute inset-0 h-full w-full object-cover object-center select-none"
+        />
+      )}
+      <img
+        ref={imgRef}
+        key={activeSrc}
+        src={activeSrc}
+        alt={preset.label}
+        data-testid="static-wallpaper-image"
+        decoding="async"
+        draggable={false}
+        onLoad={() => {
+          setLoadedSrc(activeSrc);
+          setPreviousSrc(null);
+          onReadyChange(true);
+        }}
+        onError={() => {
+          onReadyChange(false);
+        }}
+        className={`absolute inset-0 h-full w-full object-cover object-center select-none transition-opacity duration-300 ${
+          isCurrentLoaded ? 'opacity-100' : 'opacity-0'
+        }`}
+      />
+    </div>
+  );
+}
+
 export const WallpaperStage = forwardRef<WallpaperStageHandle, WallpaperStageProps>(
   function WallpaperStage(
     {
@@ -467,6 +537,7 @@ export const WallpaperStage = forwardRef<WallpaperStageHandle, WallpaperStagePro
     const stageRef = useRef<HTMLDivElement | null>(null);
     const lumenIframeRef = useRef<HTMLIFrameElement | null>(null);
     const [lumenReady, setLumenReady] = useState(false);
+    const [staticReady, setStaticReady] = useState(false);
     const [stageStatus, setStageStatus] = useState('正在加载着色器…');
     const gradientState = useRef<RootState | null>(null);
     const nativeCtrlRef = useRef<NativeShaderController | null>(null);
@@ -476,6 +547,9 @@ export const WallpaperStage = forwardRef<WallpaperStageHandle, WallpaperStagePro
     }, []);
     const onNativeReady = useCallback((ctrl: NativeShaderController | null) => {
       nativeCtrlRef.current = ctrl;
+    }, []);
+    const onStaticReadyChange = useCallback((ready: boolean) => {
+      setStaticReady(ready);
     }, []);
 
     const effectivePlaying = isPlaying && isPageVisible && !exportSize;
@@ -491,6 +565,10 @@ export const WallpaperStage = forwardRef<WallpaperStageHandle, WallpaperStagePro
     }, []);
 
     useEffect(() => {
+      if (preset.engine === 'static') {
+        setStageStatus('');
+        return;
+      }
       setStageStatus('正在加载着色器…');
       const start = performance.now();
       const timer = window.setInterval(() => {
@@ -577,6 +655,9 @@ export const WallpaperStage = forwardRef<WallpaperStageHandle, WallpaperStagePro
       ref,
       () => ({
         getSourceCanvas() {
+          if (preset.engine === 'static') {
+            return null;
+          }
           if (preset.engine === 'lumen') {
             const api = getLumenAPI();
             const fromApi = api?.getCanvas();
@@ -593,6 +674,7 @@ export const WallpaperStage = forwardRef<WallpaperStageHandle, WallpaperStagePro
           return stageRef.current?.querySelector('canvas') ?? null;
         },
         isReady() {
+          if (preset.engine === 'static') return staticReady;
           if (preset.engine === 'lumen') return Boolean(getLumenAPI()?.isReady(preset.id));
           if (preset.engine === 'cosmos') {
             return Boolean(nativeCtrlRef.current?.isReady());
@@ -614,6 +696,7 @@ export const WallpaperStage = forwardRef<WallpaperStageHandle, WallpaperStagePro
           );
         },
         currentTime() {
+          if (preset.engine === 'static') return 0;
           if (preset.engine === 'lumen') return getLumenAPI()?.currentPhase() ?? 0;
           if (preset.engine === 'cosmos') {
             return nativeCtrlRef.current?.currentPhase() ?? 0;
@@ -624,6 +707,9 @@ export const WallpaperStage = forwardRef<WallpaperStageHandle, WallpaperStagePro
           return (el?.paperShaderMount?.getCurrentFrame() ?? 24000) / 1000;
         },
         renderAt(seconds, phase) {
+          if (preset.engine === 'static') {
+            return;
+          }
           if (preset.engine === 'lumen') {
             getLumenAPI()?.renderAt(phase);
             return;
@@ -683,7 +769,7 @@ export const WallpaperStage = forwardRef<WallpaperStageHandle, WallpaperStagePro
           return preset.engine === 'lumen' ? getLumenAPI()?.getLiveState?.() ?? null : null;
         },
       }),
-      [preset, customParams, getLumenAPI, effectivePlaying]
+      [preset, customParams, getLumenAPI, effectivePlaying, staticReady]
     );
 
     const interactiveLumen = lumenNativeUI || lumenExportInteractive;
@@ -692,7 +778,9 @@ export const WallpaperStage = forwardRef<WallpaperStageHandle, WallpaperStagePro
       <div
         ref={stageRef}
         data-wallpaper-stage={preset.id}
-        className="absolute inset-0 overflow-hidden bg-[#090E18]"
+        className={`absolute inset-0 overflow-hidden ${
+          preset.engine === 'static' ? 'bg-[#000000]' : 'bg-[#090E18]'
+        }`}
         style={exportSize ? { width: exportSize.width, height: exportSize.height } : undefined}
       >
         {!exportSize && stageStatus && (
@@ -761,6 +849,13 @@ export const WallpaperStage = forwardRef<WallpaperStageHandle, WallpaperStagePro
               isPlaying={effectivePlaying}
               exportSize={exportSize}
               onControllerReady={onNativeReady}
+            />
+          )}
+
+          {preset.engine === 'static' && (
+            <StaticWallpaperView
+              preset={preset as StaticWallpaperPreset}
+              onReadyChange={onStaticReadyChange}
             />
           )}
         </StageErrorBoundary>

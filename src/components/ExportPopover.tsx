@@ -100,6 +100,7 @@ export function ExportPopover({
   onOpenLumenNativeExport,
 }: ExportPopoverProps) {
   const macSupported = shouldShowMacWallpaperTab(macosStatus);
+  const isStatic = activeEngine === 'static';
   const effectiveTab: ExportPopoverTab = macSupported ? activeTab : 'download';
   const helperUnavailable = macosStatus.availability === 'unavailable';
   const helperError = macosStatus.availability === 'error';
@@ -296,7 +297,7 @@ export function ExportPopover({
           <div className="mt-3.5">
             <div className="mb-1.5 flex items-center justify-between text-[12px] text-slate-400">
               <span>分辨率</span>
-              {macSupported && effectiveTab === 'download' && (
+              {macSupported && effectiveTab === 'download' && !isStatic && (
                 <span className="rounded-full border border-white/[0.10] bg-white/[0.04] px-2 py-0.5 text-[10.5px] text-slate-300">
                   DeskCanvas 兼容
                 </span>
@@ -424,86 +425,124 @@ export function ExportPopover({
                 </div>
               </div>
 
-              {/* Natural loop cycle info */}
-              <div className="mt-3 rounded-xl border border-white/[0.08] bg-white/[0.03] px-3 py-2 text-[11.5px] text-slate-300">
-                <div className="font-mono-num flex items-center justify-between gap-2">
-                  <span className="text-slate-200">
-                    当前速度 {cycleInfo.effectiveSpeed.toFixed(1)}x · 完整一圈 {cycleInfo.cycleSec.toFixed(1)}s
-                  </span>
-                  <span className="text-[#7CB0FF]">16:9 MP4</span>
-                </div>
-                <div className="mt-0.5 text-[10.5px] text-slate-400">
-                  {strategyLabel} · {cycleInfo.fps}fps ({cycleInfo.totalFrames} 帧)
-                  {cycleInfo.wasPausedFallback ? ' · 已暂停，按有效速度生成' : ''}
-                </div>
-              </div>
-
-              {/* Primary action: One-click macOS Live Wallpaper */}
-              <div className="mt-3.5">
-                {isApplyingMacLive ? (
-                  <div className="rounded-2xl border border-[#60A5FA]/35 bg-[#0F1E3A]/85 p-3">
-                    <div className="flex items-center justify-between text-[12px]">
-                      <span className="flex items-center gap-1.5 font-medium text-blue-200">
-                        <Loader2 className="h-3.5 w-3.5 animate-spin text-[#60A5FA]" />
-                        {macLiveStageText ||
-                          (progress?.phase === 'preparing'
-                            ? '正在预热 GPU'
-                            : progress?.phase === 'encoding'
-                              ? '封装 H.264 MP4'
-                              : `渲染 ${activeResLabel} 循环`)}
-                      </span>
-                      <span className="font-mono-num text-slate-200">
-                        {percent}% · {progress?.renderedFrames ?? 0}/
-                        {progress?.totalFrames ?? cycleInfo.totalFrames}
-                      </span>
-                    </div>
-                    <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-white/10">
-                      <div
-                        className="h-full rounded-full bg-[#4F8FFF] transition-all duration-100"
-                        style={{ width: `${percent}%` }}
-                      />
-                    </div>
-                    <button
-                      type="button"
-                      onClick={onCancelMacLive}
-                      className="mt-2.5 flex w-full cursor-pointer items-center justify-center gap-1 rounded-full border border-white/[0.12] bg-white/[0.06] py-1.5 text-[12px] font-medium text-slate-200 transition hover:bg-white/[0.12] hover:text-white"
-                    >
-                      <X className="h-3.5 w-3.5" />
-                      取消操作
-                    </button>
+              {/* Natural loop cycle info (dynamic wallpapers only) */}
+              {!isStatic && (
+                <div className="mt-3 rounded-xl border border-white/[0.08] bg-white/[0.03] px-3 py-2 text-[11.5px] text-slate-300">
+                  <div className="font-mono-num flex items-center justify-between gap-2">
+                    <span className="text-slate-200">
+                      当前速度 {cycleInfo.effectiveSpeed.toFixed(1)}x · 完整一圈 {cycleInfo.cycleSec.toFixed(1)}s
+                    </span>
+                    <span className="text-[#7CB0FF]">16:9 MP4</span>
                   </div>
-                ) : (
+                  <div className="mt-0.5 text-[10.5px] text-slate-400">
+                    {strategyLabel} · {cycleInfo.fps}fps ({cycleInfo.totalFrames} 帧)
+                    {cycleInfo.wasPausedFallback ? ' · 已暂停，按有效速度生成' : ''}
+                  </div>
+                </div>
+              )}
+
+              {isStatic ? (
+                <>
+                  {/* Static wallpaper primary action: sole blue CTA */}
                   <button
                     type="button"
-                    onClick={onApplyMacLive}
+                    data-testid="apply-static-primary"
                     disabled={isBusy || !macosStatus.paired}
-                    className="flex w-full cursor-pointer items-center justify-center gap-1.5 rounded-full bg-[#4F8FFF] py-2.5 text-[13px] font-semibold text-[#F8FAFC] shadow-[0_6px_22px_rgba(59,130,246,0.38)] transition-all duration-150 hover:bg-[#3B82F6] active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-50"
+                    onClick={onApplyMacStatic}
+                    className="mt-3.5 flex w-full cursor-pointer items-center justify-center gap-1.5 rounded-full bg-[#4F8FFF] py-2.5 text-[13px] font-semibold text-[#F8FAFC] shadow-[0_6px_22px_rgba(59,130,246,0.38)] transition-all duration-150 hover:bg-[#3B82F6] active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-50"
                   >
-                    <Sparkles className="h-3.5 w-3.5" />
-                    <span>一键设为 {helperPlatformLabel} 动态壁纸</span>
+                    {isApplyingMacStatic ? (
+                      <>
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        <span>正在设为静态壁纸 ({activeResLabel})...</span>
+                      </>
+                    ) : (
+                      <>
+                        <ImageIcon className="h-3.5 w-3.5" />
+                        <span>一键设为 {helperPlatformLabel} 静态壁纸 ({activeResLabel})</span>
+                      </>
+                    )}
                   </button>
-                )}
-              </div>
 
-              {/* Secondary action: One-click macOS Static Wallpaper */}
-              <button
-                type="button"
-                disabled={isBusy || !macosStatus.paired}
-                onClick={onApplyMacStatic}
-                className="mt-2.5 flex w-full cursor-pointer items-center justify-center gap-1.5 rounded-full border border-white/[0.12] bg-white/[0.04] py-2.5 text-[13px] font-medium text-slate-100 transition-all duration-150 hover:bg-white/[0.09] disabled:cursor-not-allowed disabled:opacity-50"
-              >
-                {isApplyingMacStatic ? (
-                  <>
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                    <span>正在设为静态壁纸 ({activeResLabel})...</span>
-                  </>
-                ) : (
-                  <>
-                    <ImageIcon className="h-3.5 w-3.5 text-slate-300" />
-                    <span>一键设为 {helperPlatformLabel} 静态壁纸 ({activeResLabel})</span>
-                  </>
-                )}
-              </button>
+                  {isLiveRunning && live && (
+                    <p
+                      data-testid="static-replaces-live-hint"
+                      className="mt-2.5 rounded-xl border border-amber-300/20 bg-amber-400/[0.08] px-3 py-1.5 text-[11px] leading-relaxed text-amber-100"
+                    >
+                      设置静态壁纸将自动替换当前动态桌面
+                    </p>
+                  )}
+                </>
+              ) : (
+                <>
+                  {/* Primary action: One-click macOS Live Wallpaper */}
+                  <div className="mt-3.5">
+                    {isApplyingMacLive ? (
+                      <div className="rounded-2xl border border-[#60A5FA]/35 bg-[#0F1E3A]/85 p-3">
+                        <div className="flex items-center justify-between text-[12px]">
+                          <span className="flex items-center gap-1.5 font-medium text-blue-200">
+                            <Loader2 className="h-3.5 w-3.5 animate-spin text-[#60A5FA]" />
+                            {macLiveStageText ||
+                              (progress?.phase === 'preparing'
+                                ? '正在预热 GPU'
+                                : progress?.phase === 'encoding'
+                                  ? '封装 H.264 MP4'
+                                  : `渲染 ${activeResLabel} 循环`)}
+                          </span>
+                          <span className="font-mono-num text-slate-200">
+                            {percent}% · {progress?.renderedFrames ?? 0}/
+                            {progress?.totalFrames ?? cycleInfo.totalFrames}
+                          </span>
+                        </div>
+                        <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-white/10">
+                          <div
+                            className="h-full rounded-full bg-[#4F8FFF] transition-all duration-100"
+                            style={{ width: `${percent}%` }}
+                          />
+                        </div>
+                        <button
+                          type="button"
+                          onClick={onCancelMacLive}
+                          className="mt-2.5 flex w-full cursor-pointer items-center justify-center gap-1 rounded-full border border-white/[0.12] bg-white/[0.06] py-1.5 text-[12px] font-medium text-slate-200 transition hover:bg-white/[0.12] hover:text-white"
+                        >
+                          <X className="h-3.5 w-3.5" />
+                          取消操作
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={onApplyMacLive}
+                        disabled={isBusy || !macosStatus.paired}
+                        className="flex w-full cursor-pointer items-center justify-center gap-1.5 rounded-full bg-[#4F8FFF] py-2.5 text-[13px] font-semibold text-[#F8FAFC] shadow-[0_6px_22px_rgba(59,130,246,0.38)] transition-all duration-150 hover:bg-[#3B82F6] active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-50"
+                      >
+                        <Sparkles className="h-3.5 w-3.5" />
+                        <span>一键设为 {helperPlatformLabel} 动态壁纸</span>
+                      </button>
+                    )}
+                  </div>
+
+                  {/* Secondary action: One-click macOS Static Wallpaper */}
+                  <button
+                    type="button"
+                    disabled={isBusy || !macosStatus.paired}
+                    onClick={onApplyMacStatic}
+                    className="mt-2.5 flex w-full cursor-pointer items-center justify-center gap-1.5 rounded-full border border-white/[0.12] bg-white/[0.04] py-2.5 text-[13px] font-medium text-slate-100 transition-all duration-150 hover:bg-white/[0.09] disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    {isApplyingMacStatic ? (
+                      <>
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        <span>正在设为静态壁纸 ({activeResLabel})...</span>
+                      </>
+                    ) : (
+                      <>
+                        <ImageIcon className="h-3.5 w-3.5 text-slate-300" />
+                        <span>一键设为 {helperPlatformLabel} 静态壁纸 ({activeResLabel})</span>
+                      </>
+                    )}
+                  </button>
+                </>
+              )}
 
               {/* Running live wallpaper control bar */}
               {isLiveRunning && live && (
@@ -552,6 +591,42 @@ export function ExportPopover({
                   </div>
                 </div>
               )}
+            </>
+          ) : isStatic ? (
+            <>
+              <div className="mt-3 rounded-xl border border-white/[0.08] bg-white/[0.03] px-3 py-2 text-[11.5px] text-slate-300">
+                <div className="font-mono-num flex items-center justify-between gap-2">
+                  <span className="text-slate-200">
+                    {activeResLabel} · {RESOLUTION_SPECS[resolution].dimensionsText}
+                  </span>
+                  <span className="text-[#7CB0FF]">16:9 PNG</span>
+                </div>
+                <div className="mt-0.5 text-[10.5px] text-slate-400">
+                  {resolution === '4k'
+                    ? '原画 4K 直出，零重编码无损下载'
+                    : '离屏等比高质缩放 1920×1080 无 UI PNG'}
+                </div>
+              </div>
+
+              <button
+                type="button"
+                data-testid="download-static-png"
+                disabled={isBusy}
+                onClick={onCapturePng}
+                className="mt-3.5 flex w-full cursor-pointer items-center justify-center gap-1.5 rounded-full bg-[#4F8FFF] py-2.5 text-[13px] font-semibold text-[#F8FAFC] shadow-[0_6px_22px_rgba(59,130,246,0.38)] transition-all duration-150 hover:bg-[#3B82F6] active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                {isCapturingPng ? (
+                  <>
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    <span>正在准备 {activeResLabel} PNG...</span>
+                  </>
+                ) : (
+                  <>
+                    <Download className="h-3.5 w-3.5" />
+                    <span>下载 {activeResLabel} 静态壁纸 (PNG)</span>
+                  </>
+                )}
+              </button>
             </>
           ) : (
             <>
@@ -672,9 +747,13 @@ export function ExportPopover({
 
           {/* Bottom hint */}
           <p className="mt-3 text-center text-[11px] text-slate-400/85">
-            {effectiveTab === 'mac'
-              ? '原生硬解铺在桌面图标后，仅响应手动暂停、继续与停止'
-              : '纯画布精准 16:9 · 无感单向循环标准 H.264 MP4'}
+            {isStatic
+              ? effectiveTab === 'mac'
+                ? '精准 16:9 静态壁纸直铺桌面 · 4K 原图无损传输'
+                : '干净无 UI 精准 16:9 PNG · 4K 原图零重编码损失'
+              : effectiveTab === 'mac'
+                ? '原生硬解铺在桌面图标后，仅响应手动暂停、继续与停止'
+                : '纯画布精准 16:9 · 无感单向循环标准 H.264 MP4'}
           </p>
         </div>
       )}

@@ -91,7 +91,9 @@ async function matrix() {
               ? preset.gradientType
               : preset.engine === 'lumen'
                 ? preset.lumenKey
-                : preset.cosmosMode,
+                : preset.engine === 'cosmos'
+                  ? preset.cosmosMode
+                  : 'static',
         width: source.canvas.width,
         height: source.canvas.height,
         ...stats,

@@ -98,11 +98,11 @@ try {
   await click('[data-testid="dock-preset"]');
   await until(`Boolean(document.querySelector('[data-testid="preset-card"] img'))`);
   await evaluate(`(()=>{const t=[...document.querySelectorAll('[role="tab"]')].find(e=>e.textContent.trim().startsWith('全部'));t.click()})()`);
-  await until(`document.querySelectorAll('[data-testid="preset-card"] img').length===132`);
+  await until(`document.querySelectorAll('[data-testid="preset-card"] img').length===134`);
   const thumb = await evaluate(`(()=>{const e=document.querySelector('[data-testid="preset-card"] img');const r=e.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()`);
   await mouse(thumb.x, thumb.y); await delay(800);
   const hoverCheck = await evaluate(`({images:document.querySelectorAll('[data-testid="preset-card"] img').length,largePreview:Boolean(document.querySelector('[aria-label*="大图"]') || document.querySelector('[data-testid="preset-preview-popover"]')),hasSnapshot:JSON.parse(localStorage.getItem('paper-shaders-studio:v2')||'{}').favorites?.length===0})`);
-  if (hoverCheck.largePreview || hoverCheck.images !== 132) throw new Error(`Drawer regression: ${JSON.stringify(hoverCheck)}`);
+  if (hoverCheck.largePreview || hoverCheck.images !== 134) throw new Error(`Drawer regression: ${JSON.stringify(hoverCheck)}`);
   const spread = (button, key) => Math.max(...rows.map((row) => row[button][key])) - Math.min(...rows.map((row) => row[button][key]));
   const ranges = { prevLeft: spread('prev', 'left'), prevTop: spread('prev', 'top'), nextLeft: spread('next', 'left'), nextTop: spread('next', 'top') };
   if (Object.values(ranges).some((range) => range > 0.5)) throw new Error(`Dock moved: ${JSON.stringify(ranges)}`);

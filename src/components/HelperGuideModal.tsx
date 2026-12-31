@@ -32,7 +32,7 @@ function needsUpdate(current: string | undefined, expected: string): boolean {
 const CAPABILITIES = [
   ['Web + 轻应用', '网页创作调色，轻量助手接管桌面，免装重客户端'],
   ['1080p / 4K 静动态上桌', '无感循环直铺桌面图标后，支持多屏控制'],
-  ['高度自定义壁纸', '132 套实时着色器，传图取色、调参收藏随心定制'],
+  ['高度自定义壁纸', '134 套动静态壁纸，传图取色、调参收藏随心定制'],
 ] as const;
 
 function UsageGuide({ platform }: { platform: HelperPlatform }) {

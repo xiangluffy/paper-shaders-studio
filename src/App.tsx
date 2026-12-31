@@ -20,6 +20,8 @@ import {
   PRESET_BY_ID,
   PRESET_INDEX_BY_ID,
   generateHarmoniousPalette,
+  getPresetDisplayTitle,
+  isStaticPreset,
   resizePalette,
   type EngineId,
   type LumenPreset,
@@ -27,6 +29,7 @@ import {
 import {
   capturePngFrame,
   computeLoopCycleDuration,
+  exportStaticWallpaperPng,
   resolveRecommendedResolution,
   startLoopVideoRecording,
   triggerDownload,
@@ -419,6 +422,10 @@ export default function App() {
         setLumenNativeUI(false);
         setLumenExportInteractive(false);
       }
+      if (target.engine === 'static') {
+        setParamOpen(false);
+        setImagePaletteOpen(false);
+      }
       wakeHud();
     },
     [wakeHud, isExportBusy]
@@ -446,6 +453,10 @@ export default function App() {
       if (targetPreset?.engine !== 'lumen') {
         setLumenNativeUI(false);
         setLumenExportInteractive(false);
+      }
+      if (targetPreset?.engine === 'static') {
+        setParamOpen(false);
+        setImagePaletteOpen(false);
       }
       wakeHud();
     },
@@ -522,7 +533,7 @@ export default function App() {
 
   // Palette & Color Count controls
   const handleRandomizeColors = useCallback(() => {
-    if (isExportBusy) return;
+    if (isExportBusy || preset.engine === 'static') return;
     const count = activeTuning.colorCount;
     const nextPalette = generateHarmoniousPalette(count);
     commitActiveTuning((prev) => ({
@@ -534,7 +545,7 @@ export default function App() {
       colorCount: nextPalette.colors.length,
     }));
     wakeHud();
-  }, [isExportBusy, activeTuning.colorCount, preset.colorCapability.fixed, commitActiveTuning, wakeHud]);
+  }, [isExportBusy, preset.engine, activeTuning.colorCount, preset.colorCapability.fixed, commitActiveTuning, wakeHud]);
 
   const applyExtractedPalette = useCallback(
     (
@@ -688,6 +699,11 @@ export default function App() {
 
   // Global drag-and-drop & clipboard paste (Cmd/Ctrl+V) image palette extraction
   useEffect(() => {
+    if (preset.engine === 'static') {
+      dragDepthRef.current = 0;
+      setIsDragOverImage(false);
+      return;
+    }
     const hasFileTransfer = (e: DragEvent) =>
       Array.from(e.dataTransfer?.types ?? []).includes('Files');
 
@@ -745,7 +761,7 @@ export default function App() {
       window.removeEventListener('drop', onDrop);
       window.removeEventListener('paste', onPaste);
     };
-  }, [isExportBusy, handleProcessImageFile]);
+  }, [preset.engine, isExportBusy, handleProcessImageFile]);
 
   const handleChangeColorCount = useCallback(
     (nextCount: number) => {
@@ -975,6 +991,7 @@ export default function App() {
         e.preventDefault();
         handleNext();
       } else if (e.code === 'Space') {
+        if (preset.engine === 'static') return;
         e.preventDefault();
         setIsPlaying((v) => !v);
         wakeHud();
@@ -982,6 +999,7 @@ export default function App() {
         e.preventDefault();
         void handleToggleFullscreen();
       } else if (e.key === 'r' || e.key === 'R') {
+        if (preset.engine === 'static') return;
         e.preventDefault();
         handleRandomizeColors();
       } else if (e.key === 'p' || e.key === 'P' || e.key === 'k' || e.key === 'K') {
@@ -1071,7 +1089,7 @@ export default function App() {
 
   const displayTitle = activeFavorite
     ? activeFavorite.title
-    : `${preset.codeName} · ${preset.label}`;
+    : getPresetDisplayTitle(preset);
 
   const handleStartRecord = useCallback(async () => {
     if (isExportBusy) return;
@@ -1156,26 +1174,33 @@ export default function App() {
     setExportStatus(null);
     setIsCapturingPng(true);
     try {
-      const res = await capturePngFrame({
-        acquireSource: (width, height) =>
-          createExportSource(
-            {
-              preset,
-              colors: activeTuning.colors,
-              colorBack: activeTuning.colorBack,
-              hasColorOverride,
-              speed: activeTuning.speed,
-              customParams: activeTuning.params,
-            },
-            width,
-            height
-          ),
-        time: stageRef.current?.currentTime(),
-        speed: activeTuning.speed,
-        engine: preset.engine,
-        presetSlug: activeFavorite ? activeFavorite.title : `${preset.codeName}-${preset.label}`,
-        resolution: '4k',
-      });
+      const res = isStaticPreset(preset)
+        ? await exportStaticWallpaperPng({
+            imageSrc: preset.imageSrc,
+            presetSlug: preset.id.replace(/^static-/, ''),
+            resolution,
+            download: true,
+          })
+        : await capturePngFrame({
+            acquireSource: (width, height) =>
+              createExportSource(
+                {
+                  preset,
+                  colors: activeTuning.colors,
+                  colorBack: activeTuning.colorBack,
+                  hasColorOverride,
+                  speed: activeTuning.speed,
+                  customParams: activeTuning.params,
+                },
+                width,
+                height
+              ),
+            time: stageRef.current?.currentTime(),
+            speed: activeTuning.speed,
+            engine: preset.engine,
+            presetSlug: activeFavorite ? activeFavorite.title : `${preset.codeName}-${preset.label}`,
+            resolution: '4k',
+          });
       const mb = (res.bytes / (1024 * 1024)).toFixed(1);
       setExportStatus({
         type: 'success',
@@ -1195,9 +1220,10 @@ export default function App() {
     activeTuning,
     hasColorOverride,
     activeFavorite,
+    resolution,
   ]);
 
-  // One-click apply static wallpaper on macOS (supports both 1080p & 4K)
+  // One-click apply static wallpaper on macOS / Windows (supports both 1080p & 4K)
   const handleApplyMacStatic = useCallback(async () => {
     if (isExportBusy || !macosStatus.supported) return;
     setExportStatus(null);
@@ -1206,40 +1232,49 @@ export default function App() {
     setImagePaletteOpen(false);
     setIsApplyingMacStatic(true);
     try {
-      const res = await capturePngFrame({
-        acquireSource: (width, height) =>
-          createExportSource(
-            {
-              preset,
-              colors: activeTuning.colors,
-              colorBack: activeTuning.colorBack,
-              hasColorOverride,
-              speed: activeTuning.speed,
-              customParams: activeTuning.params,
-            },
-            width,
-            height
-          ),
-        time: stageRef.current?.currentTime(),
-        speed: activeTuning.speed,
-        engine: preset.engine,
-        presetSlug: activeFavorite ? activeFavorite.title : `${preset.codeName}-${preset.label}`,
-        resolution,
-        download: false,
-      });
+      const res = isStaticPreset(preset)
+        ? await exportStaticWallpaperPng({
+            imageSrc: preset.imageSrc,
+            presetSlug: preset.id.replace(/^static-/, ''),
+            resolution,
+            download: false,
+          })
+        : await capturePngFrame({
+            acquireSource: (width, height) =>
+              createExportSource(
+                {
+                  preset,
+                  colors: activeTuning.colors,
+                  colorBack: activeTuning.colorBack,
+                  hasColorOverride,
+                  speed: activeTuning.speed,
+                  customParams: activeTuning.params,
+                },
+                width,
+                height
+              ),
+            time: stageRef.current?.currentTime(),
+            speed: activeTuning.speed,
+            engine: preset.engine,
+            presetSlug: activeFavorite ? activeFavorite.title : `${preset.codeName}-${preset.label}`,
+            resolution,
+            download: false,
+          });
       const nextStatus = await uploadMacStaticWallpaper(res.blob, {
         target: displayTarget,
         presetTitle: displayTitle,
       });
       setMacosStatus(nextStatus);
+      const osLabel = macosStatus.platform === 'win32' ? 'Windows' : 'Mac';
       setExportStatus({
         type: 'success',
-        text: `已设为 Mac 静态壁纸 (${res.width}×${res.height})`,
+        text: `已设为 ${osLabel} 静态壁纸 (${res.width}×${res.height})`,
       });
     } catch (err) {
+      const osLabel = macosStatus.platform === 'win32' ? 'Windows' : 'Mac';
       setExportStatus({
         type: 'error',
-        text: err instanceof Error ? err.message : '设置 Mac 静态壁纸失败',
+        text: err instanceof Error ? err.message : `设置 ${osLabel} 静态壁纸失败`,
       });
     } finally {
       setIsApplyingMacStatic(false);
@@ -1247,6 +1282,7 @@ export default function App() {
   }, [
     isExportBusy,
     macosStatus.supported,
+    macosStatus.platform,
     preset,
     activeTuning,
     hasColorOverride,
@@ -1568,7 +1604,7 @@ export default function App() {
             {!exportOpen && !helperGuideOpen && <div data-testid="helper-hover-card" className="pointer-events-none absolute right-0 top-[calc(100%+10px)] w-[272px] rounded-2xl border border-white/10 bg-[#0b1220]/95 p-3 text-[11px] text-slate-300 opacity-0 shadow-xl transition-opacity delay-[120ms] duration-150 group-hover:opacity-100">
               <div className="font-medium text-slate-100">FocusLab 桌面小助手</div>
               <div className={`mt-1 ${helperConnected && !helperVersionStale ? 'text-emerald-200' : 'text-amber-200'}`}>{helperConnected ? helperVersionStale ? `可更新至 v${HELPER_VERSION}` : `● v${macosStatus.version || '版本待确认'}` : '● 未连接'}</div>
-              {helperConnected ? <div className="mt-1 text-slate-300">{helperPlatformName} · {macosStatus.displays.length} 个屏幕 · {helperStateName}</div> : <ul className="mt-1 space-y-0.5 text-slate-400"><li>Web + 轻量桌面助手，免装重客户端</li><li>1080p / 4K 一键设静/动态桌面</li><li>132 套壁纸调参、传图取色与收藏</li></ul>}
+              {helperConnected ? <div className="mt-1 text-slate-300">{helperPlatformName} · {macosStatus.displays.length} 个屏幕 · {helperStateName}</div> : <ul className="mt-1 space-y-0.5 text-slate-400"><li>Web + 轻量桌面助手，免装重客户端</li><li>1080p / 4K 一键设静/动态桌面</li><li>134 套动静态壁纸、调参取色与收藏</li></ul>}
               <div className="mt-2 text-slate-500">{helperConnected ? '点击查看版本信息与使用指引 →' : '点击查看使用指引与下载 →'}</div>
             </div>}
           </div>

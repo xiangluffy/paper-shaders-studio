@@ -55,6 +55,56 @@ function showcaseCandidates(engine: string): Array<{ seconds: number; phase: num
   ];
 }
 
+async function renderStaticPresetThumbnail(
+  imageSrc: string,
+  presetId: string,
+  width: number,
+  height: number
+): Promise<ThumbnailCaptureResult> {
+  const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+    const el = new Image();
+    el.onload = () => resolve(el);
+    el.onerror = () => reject(new Error(`Failed to load static wallpaper: ${imageSrc}`));
+    el.src = imageSrc;
+  });
+
+  const output = document.createElement('canvas');
+  output.width = width;
+  output.height = height;
+  const ctx = output.getContext('2d', { alpha: false })!;
+  ctx.fillStyle = '#000000';
+  ctx.fillRect(0, 0, width, height);
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
+
+  const srcW = img.naturalWidth || width;
+  const srcH = img.naturalHeight || height;
+  const scale = Math.max(width / srcW, height / srcH);
+  const sw = width / scale;
+  const sh = height / scale;
+  ctx.drawImage(img, (srcW - sw) / 2, (srcH - sh) / 2, sw, sh, 0, 0, width, height);
+
+  const stats = pixelStats(sampleCanvas(output));
+  let dataUrl = output.toDataURL('image/webp', 0.86);
+  let mimeType = 'image/webp';
+  if (!dataUrl.startsWith('data:image/webp')) {
+    dataUrl = output.toDataURL('image/jpeg', 0.9);
+    mimeType = 'image/jpeg';
+  }
+  output.width = output.height = 1;
+
+  return {
+    id: presetId,
+    width,
+    height,
+    mean: Number(stats.mean.toFixed(2)),
+    std: Number(stats.std.toFixed(2)),
+    litRatio: Number(stats.lit.toFixed(3)),
+    mimeType,
+    dataUrl,
+  };
+}
+
 async function renderPreset(
   presetId: string,
   width = 512,
@@ -62,6 +112,9 @@ async function renderPreset(
 ): Promise<ThumbnailCaptureResult> {
   const preset = PRESET_BY_ID[presetId];
   if (!preset) throw new Error(`Unknown preset: ${presetId}`);
+  if (preset.engine === 'static') {
+    return renderStaticPresetThumbnail(preset.imageSrc, preset.id, width, height);
+  }
 
   const def = getDefaultTuningState(preset);
   const source = await createExportSource(

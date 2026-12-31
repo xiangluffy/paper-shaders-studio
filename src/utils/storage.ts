@@ -1,6 +1,7 @@
 import {
   ALL_PRESETS,
   PRESET_BY_ID,
+  getPresetDisplayTitle,
   resizePalette,
   type EngineId,
   type WallpaperPreset,
@@ -105,6 +106,8 @@ export function getDefaultTuningState(preset: WallpaperPreset): WallpaperTuningS
         params[field.key] = preset.cosmosParams[field.key];
       }
     }
+  } else if (preset.engine === 'static') {
+    // Static 4K wallpapers have no mutable shader parameters.
   } else {
     params.type = preset.gradientType;
     for (const field of schema) {
@@ -128,6 +131,7 @@ function sanitizeTuningState(
   raw: unknown
 ): WallpaperTuningState {
   const fallback = getDefaultTuningState(preset);
+  if (preset.engine === 'static') return fallback;
   if (!raw || typeof raw !== 'object') return fallback;
   const r = raw as Record<string, unknown>;
 
@@ -299,7 +303,7 @@ export function loadStudioStorage(storage?: StorageLike | null): StudioStorageV2
           title:
             typeof rec.title === 'string' && rec.title.trim()
               ? rec.title.trim().slice(0, 60)
-              : `${preset.codeName} · ${preset.label}`,
+              : getPresetDisplayTitle(preset),
           engine: preset.engine,
           createdAt: typeof rec.createdAt === 'number' ? rec.createdAt : now,
           updatedAt: typeof rec.updatedAt === 'number' ? rec.updatedAt : now,
@@ -421,7 +425,7 @@ export function addFavoriteRecipe(
 ): { data: StudioStorageV2; created: FavoriteRecipe } {
   const now = Date.now();
   const sameCount = data.favorites.filter((f) => f.presetId === preset.id).length;
-  const baseTitle = `${preset.codeName} · ${preset.label}`;
+  const baseTitle = getPresetDisplayTitle(preset);
   const title =
     customTitle?.trim() ||
     (sameCount === 0 ? baseTitle : `${baseTitle} #${sameCount + 1}`);
@@ -644,7 +648,7 @@ export function importFavoritesJson(
       title:
         typeof rec.title === 'string' && rec.title.trim()
           ? rec.title.trim().slice(0, 60)
-          : `${preset.codeName} · ${preset.label}`,
+          : getPresetDisplayTitle(preset),
       engine: preset.engine,
       createdAt: typeof rec.createdAt === 'number' ? rec.createdAt : now,
       updatedAt: now,

@@ -377,6 +377,130 @@ export async function capturePngFrame(opts: ExportOptions) {
   }
 }
 
+const PNG_MAGIC = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a] as const;
+
+export function isPngBytes(bytes: Uint8Array): boolean {
+  if (bytes.byteLength < PNG_MAGIC.length) return false;
+  for (let i = 0; i < PNG_MAGIC.length; i++) {
+    if (bytes[i] !== PNG_MAGIC[i]) return false;
+  }
+  return true;
+}
+
+async function resizePngBlobOffscreen(
+  sourceBlob: Blob,
+  width: number,
+  height: number
+): Promise<Blob> {
+  const output = document.createElement('canvas');
+  output.width = width;
+  output.height = height;
+  const ctx = output.getContext('2d', { alpha: false });
+  if (!ctx) throw new Error('无法初始化离屏 2D 画布');
+
+  ctx.fillStyle = '#000000';
+  ctx.fillRect(0, 0, width, height);
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
+
+  const drawCover = (source: CanvasImageSource, srcW: number, srcH: number) => {
+    const scale = Math.max(width / srcW, height / srcH);
+    const sw = width / scale;
+    const sh = height / scale;
+    ctx.drawImage(source, (srcW - sw) / 2, (srcH - sh) / 2, sw, sh, 0, 0, width, height);
+  };
+
+  if (typeof createImageBitmap === 'function') {
+    const bitmap = await createImageBitmap(sourceBlob);
+    try {
+      drawCover(bitmap, bitmap.width, bitmap.height);
+    } finally {
+      bitmap.close();
+    }
+  } else {
+    const url = URL.createObjectURL(sourceBlob);
+    try {
+      const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+        const el = new Image();
+        el.onload = () => resolve(el);
+        el.onerror = () => reject(new Error('静态壁纸解码失败'));
+        el.src = url;
+      });
+      drawCover(img, img.naturalWidth || width, img.naturalHeight || height);
+    } finally {
+      URL.revokeObjectURL(url);
+    }
+  }
+
+  return new Promise<Blob>((resolve, reject) =>
+    output.toBlob(
+      (b) => {
+        output.width = output.height = 1;
+        if (b) resolve(b);
+        else reject(new Error('1080p PNG 缩放编码失败'));
+      },
+      'image/png'
+    )
+  );
+}
+
+export interface StaticWallpaperExportOptions {
+  imageSrc: string;
+  presetSlug: string;
+  resolution: ExportResolution;
+  download?: boolean;
+  fetchImpl?: typeof fetch;
+  resizeToPngBlob?: (sourceBlob: Blob, width: number, height: number) => Promise<Blob>;
+}
+
+export interface StaticWallpaperExportResult {
+  filename: string;
+  width: number;
+  height: number;
+  bytes: number;
+  blob: Blob;
+  passthrough: boolean;
+}
+
+/**
+ * Exports a static 4K wallpaper as clean UI-free 16:9 PNG:
+ * - 4K (3840x2160): returns the exact original source PNG bytes with zero re-encoding loss.
+ * - 1080p (1920x1080): scales proportionally offscreen onto an exact 1920x1080 PNG.
+ */
+export async function exportStaticWallpaperPng(
+  opts: StaticWallpaperExportOptions
+): Promise<StaticWallpaperExportResult> {
+  const { width, height } = RESOLUTION_SPECS[opts.resolution];
+  const fetchFn = opts.fetchImpl ?? fetch;
+  const response = await fetchFn(opts.imageSrc);
+  if (!response.ok) {
+    throw new Error(`静态壁纸原图读取失败 (${response.status})`);
+  }
+  const rawBuffer = await response.arrayBuffer();
+  const rawBytes = new Uint8Array(rawBuffer);
+  if (!isPngBytes(rawBytes)) {
+    throw new Error('静态壁纸资源不是有效的 PNG 文件');
+  }
+  const originalBlob = new Blob([rawBuffer], { type: 'image/png' });
+  const passthrough = opts.resolution === '4k';
+  const blob = passthrough
+    ? originalBlob
+    : await (opts.resizeToPngBlob ?? resizePngBlobOffscreen)(originalBlob, width, height);
+
+  const filename = `deskcanvas-static-${slug(opts.presetSlug)}-${opts.resolution}.png`;
+  if (opts.download !== false) {
+    triggerDownload(blob, filename);
+  }
+  return {
+    filename,
+    width,
+    height,
+    bytes: blob.size,
+    blob,
+    passthrough,
+  };
+}
+
 /**
  * Creates a reusable dual-buffer painter that executes true unidirectional rendering
  * (native LUMEN phase, 360° rotational cycle, or smoothstep dual-phase crossfade).

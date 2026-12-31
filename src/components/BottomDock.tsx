@@ -81,6 +81,7 @@ export function BottomDock({
   onToggleFullscreen,
   onResetDefaults,
 }: BottomDockProps) {
+  const isStatic = preset.engine === 'static';
   const cap = preset.colorCapability;
   const isFixedCount = Boolean(cap.fixed) || cap.min === cap.max;
   const canDec = !isFixedCount && colorCount > cap.min && !isRecording;
@@ -107,7 +108,105 @@ export function BottomDock({
       )}
 
       {/* Main frosted pill control dock */}
-      <div data-testid="bottom-dock" className="studio-glass flex max-w-[96vw] items-center gap-2 overflow-x-auto rounded-full px-3 py-2 sm:gap-2.5 sm:px-3.5">
+      <div data-testid="bottom-dock" data-dock-mode={isStatic ? 'static' : 'dynamic'} className="studio-glass flex max-w-[96vw] items-center gap-2 overflow-x-auto rounded-full px-3 py-2 sm:gap-2.5 sm:px-3.5">
+        {isStatic ? (
+          <>
+            {/* Static wallpaper streamlined dock: ← / centered preset capsule / → | 静态 4K · ★ 收藏 · 全屏 */}
+            <div className="flex shrink-0 items-center gap-1">
+              <button
+                type="button"
+                onClick={onPrev}
+                disabled={isRecording}
+                data-testid="dock-prev"
+                title={isFavoriteMode ? '上一条收藏 (←)' : '上一套壁纸 (←)'}
+                aria-label="上一套预设"
+                className="flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-full text-slate-300 transition hover:bg-white/[0.08] hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
+              >
+                <ArrowLeft className="h-4 w-4" />
+              </button>
+
+              <button
+                type="button"
+                onClick={onToggleDrawer}
+                aria-expanded={isDrawerOpen}
+                data-testid="dock-preset"
+                title={`${displayTitle} · 展开预设与收藏快选抽屉 (P)`}
+                className={`group flex h-7 w-[204px] min-w-[204px] max-w-[204px] shrink-0 cursor-pointer items-center justify-center gap-1.5 overflow-hidden rounded-full px-2.5 py-1 text-[13px] font-medium tracking-tight transition-all duration-150 ${
+                  isDrawerOpen
+                    ? 'bg-[#3B82F6]/25 text-white ring-1 ring-[#3B82F6]/45'
+                    : 'text-slate-100 hover:bg-white/[0.07]'
+                }`}
+              >
+                {isFavoriteMode && <Star className="h-3 w-3 shrink-0 fill-amber-400 text-amber-300" />}
+                <span className="truncate">{displayTitle}</span>
+                <ChevronUp
+                  className={`h-3.5 w-3.5 shrink-0 text-slate-400 transition-transform duration-200 group-hover:text-slate-200 ${
+                    isDrawerOpen ? 'rotate-180 text-[#60A5FA]' : ''
+                  }`}
+                />
+              </button>
+
+              <button
+                type="button"
+                onClick={onNext}
+                disabled={isRecording}
+                data-testid="dock-next"
+                title={isFavoriteMode ? '下一条收藏 (→)' : '下一套壁纸 (→)'}
+                aria-label="下一套预设"
+                className="flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-full text-slate-300 transition hover:bg-white/[0.08] hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
+              >
+                <ArrowRight className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="h-4 w-px shrink-0 bg-white/[0.12]" />
+
+            <div className="flex shrink-0 items-center gap-1.5">
+              <span
+                data-testid="dock-static-badge"
+                className="font-mono-num shrink-0 rounded-full border border-white/[0.10] bg-white/[0.04] px-2.5 py-1 text-[11px] font-medium text-slate-300 select-none"
+              >
+                静态 4K
+              </span>
+
+              <button
+                type="button"
+                disabled={isRecording}
+                onClick={onSaveFavorite}
+                aria-pressed={isFavorited}
+                aria-label={isFavorited ? '取消收藏' : '加入收藏'}
+                title={isFavorited ? '已收藏，点击取消收藏' : '将此静态壁纸加入收藏'}
+                className={`flex w-[76px] shrink-0 cursor-pointer items-center justify-center gap-1 whitespace-nowrap rounded-full border px-2.5 py-1 text-[12px] font-medium transition disabled:cursor-not-allowed disabled:opacity-40 ${
+                  isFavorited
+                    ? 'border-amber-400/50 bg-amber-500/20 text-amber-100 hover:bg-amber-500/30'
+                    : 'border-white/10 bg-white/[0.05] text-slate-200 hover:bg-white/[0.11] hover:text-white'
+                }`}
+              >
+                <Star
+                  className={`h-3.5 w-3.5 shrink-0 ${
+                    isFavorited ? 'fill-amber-400 text-amber-300' : 'text-amber-300/90'
+                  }`}
+                />
+                <span>{isFavorited ? '已收藏' : '收藏'}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={onToggleFullscreen}
+                title={isFullscreen ? '退出全屏 (F)' : '进入全屏 (F)'}
+                aria-label={isFullscreen ? '退出全屏' : '进入全屏'}
+                className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-full text-slate-200 transition hover:bg-white/[0.09] hover:text-white"
+              >
+                {isFullscreen ? (
+                  <Minimize2 className="h-3.5 w-3.5" />
+                ) : (
+                  <Maximize2 className="h-3.5 w-3.5" />
+                )}
+              </button>
+            </div>
+          </>
+        ) : (
+          <>
         {/* Fixed navigation order: previous, next, preset title. */}
         <div className="flex shrink-0 items-center gap-1">
           <button
@@ -375,6 +474,8 @@ export function BottomDock({
             )}
           </button>
         </div>
+          </>
+        )}
       </div>
 
     </div>
