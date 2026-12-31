@@ -2,13 +2,14 @@ import AppKit
 import AVFoundation
 import CoreGraphics
 import CoreMedia
+import CoreVideo
 import Foundation
 import ImageIO
 import Network
 import UniformTypeIdentifiers
 
 // Keep in sync with protocol/focuslab-helper-v1.json. No third-party runtime.
-let helperProtocol = "1.0", helperVersion = "1.0.0", helperHost = "127.0.0.1:47321"
+let helperProtocol = "1.0", helperVersion = "1.1.0", helperHost = "127.0.0.1:47321"
 let liveLimit = 250 * 1024 * 1024, pngLimit = 64 * 1024 * 1024
 let controlNotification = Notification.Name("com.papershaders.studio.control")
 let reloadNotification = Notification.Name("com.papershaders.studio.reload")
@@ -20,10 +21,30 @@ func appSupportDir() -> URL {
     try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: dir.path)
     return dir
 }
-func privateDir(_ name: String) -> URL {
-    let dir = appSupportDir().appendingPathComponent(name, isDirectory: true)
+func privateDir(_ name: String, baseDir: URL = appSupportDir()) -> URL {
+    let dir = baseDir.appendingPathComponent(name, isDirectory: true)
     try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+    try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: dir.path)
     return dir
+}
+func writeAtomicFile(_ data: Data, to fileURL: URL, directoryPermissions: Int? = 0o700, filePermissions: Int = 0o600) throws {
+    let parent = fileURL.deletingLastPathComponent()
+    if let dirPerm = directoryPermissions {
+        try FileManager.default.createDirectory(at: parent, withIntermediateDirectories: true, attributes: [.posixPermissions: dirPerm])
+        try FileManager.default.setAttributes([.posixPermissions: dirPerm], ofItemAtPath: parent.path)
+    } else {
+        try FileManager.default.createDirectory(at: parent, withIntermediateDirectories: true)
+    }
+    let temp = parent.appendingPathComponent(".\(fileURL.lastPathComponent)-\(UUID().uuidString).tmp")
+    defer { try? FileManager.default.removeItem(at: temp) }
+    try data.write(to: temp, options: .atomic)
+    try FileManager.default.setAttributes([.posixPermissions: filePermissions], ofItemAtPath: temp.path)
+    if FileManager.default.fileExists(atPath: fileURL.path) {
+        _ = try FileManager.default.replaceItemAt(fileURL, withItemAt: temp)
+    } else {
+        try FileManager.default.moveItem(at: temp, to: fileURL)
+    }
+    try FileManager.default.setAttributes([.posixPermissions: filePermissions], ofItemAtPath: fileURL.path)
 }
 func now() -> String { ISO8601DateFormatter().string(from: Date()) }
 func jsonData(_ value: Any) -> Data { (try? JSONSerialization.data(withJSONObject: value, options: [.sortedKeys, .withoutEscapingSlashes])) ?? Data("{}".utf8) }
@@ -90,20 +111,8 @@ final class PairingStore {
         } catch { lastReadError = "Could not read pairing data." }
     }
     private func persist() throws {
-        let parent = fileURL.deletingLastPathComponent()
-        try FileManager.default.createDirectory(at: parent, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: parent.path)
-        let temp = parent.appendingPathComponent(".pairing-\(UUID().uuidString).tmp")
-        defer { try? FileManager.default.removeItem(at: temp) }
         let data = try JSONEncoder().encode(tokens)
-        try data.write(to: temp, options: .atomic)
-        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: temp.path)
-        if FileManager.default.fileExists(atPath: fileURL.path) {
-            _ = try FileManager.default.replaceItemAt(fileURL, withItemAt: temp)
-        } else {
-            try FileManager.default.moveItem(at: temp, to: fileURL)
-        }
-        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: fileURL.path)
+        try writeAtomicFile(data, to: fileURL, directoryPermissions: 0o700, filePermissions: 0o600)
         lastReadError = nil
     }
     func token(for origin: String) -> String? {
@@ -131,6 +140,106 @@ final class PairingStore {
         } catch { tokens = old; throw HelperFailure(code: "helper_error", message: "Could not revoke pairing data.", status: 500, retryable: true) }
     }
 }
+// User-level LaunchAgent for ad-hoc signed / unsigned .app auto-start without admin privileges.
+final class LaunchAgentManager {
+    static let label = "cv.focuslab.wallpaper-helper"
+    let plistURL: URL
+    let executablePath: String
+
+    init(plistURL: URL? = nil, executablePath: String? = nil) {
+        let defaultURL = FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/LaunchAgents", isDirectory: true)
+            .appendingPathComponent("\(Self.label).plist")
+        self.plistURL = plistURL ?? defaultURL
+        self.executablePath = executablePath ?? Self.resolveExecutablePath()
+    }
+
+    static func resolveExecutablePath() -> String {
+        if let bundleExec = Bundle.main.executableURL?.standardizedFileURL.path, !bundleExec.isEmpty {
+            return bundleExec
+        }
+        return URL(fileURLWithPath: CommandLine.arguments[0]).standardizedFileURL.path
+    }
+
+    var isSupported: Bool { true }
+    var isTranslocated: Bool { executablePath.contains("/AppTranslocation/") }
+    var blockedReason: String? { isTranslocated ? "app_translocated" : nil }
+
+    var isEnabled: Bool {
+        guard FileManager.default.fileExists(atPath: plistURL.path),
+              let values = try? plistURL.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey]),
+              values.isRegularFile == true, values.isSymbolicLink != true,
+              let data = try? Data(contentsOf: plistURL),
+              let dict = (try? PropertyListSerialization.propertyList(from: data, options: [], format: nil)) as? [String: Any],
+              dict["Label"] as? String == Self.label,
+              dict["RunAtLoad"] as? Bool == true,
+              let args = dict["ProgramArguments"] as? [String], !args.isEmpty else {
+            return false
+        }
+        return true
+    }
+
+    func setEnabled(_ enabled: Bool) throws {
+        if isTranslocated {
+            throw HelperFailure(
+                code: "app_translocated",
+                message: "请先将小助手拖到「应用程序」后再开启开机自启。",
+                status: 409,
+                retryable: false
+            )
+        }
+        if enabled {
+            let plist: [String: Any] = [
+                "Label": Self.label,
+                "ProgramArguments": [executablePath],
+                "RunAtLoad": true,
+                "KeepAlive": false,
+                "LimitLoadToSessionType": "Aqua",
+            ]
+            let data = try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0)
+            try writeAtomicFile(data, to: plistURL, directoryPermissions: nil, filePermissions: 0o644)
+        } else if FileManager.default.fileExists(atPath: plistURL.path) {
+            try FileManager.default.removeItem(at: plistURL)
+        }
+    }
+}
+
+func existingValidHelperRunning() -> Bool {
+    guard let url = URL(string: "http://\(helperHost)/health") else { return false }
+    var request = URLRequest(url: url)
+    request.timeoutInterval = 1.2
+    request.setValue(helperProtocol, forHTTPHeaderField: "X-FocusLab-Protocol")
+    let sem = DispatchSemaphore(value: 0)
+    var valid = false
+    URLSession.shared.dataTask(with: request) { data, response, _ in
+        defer { sem.signal() }
+        guard let http = response as? HTTPURLResponse, http.statusCode == 200,
+              let data = data,
+              let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+              obj["ok"] as? Bool == true,
+              let payload = obj["data"] as? [String: Any],
+              payload["ok"] as? Bool == true,
+              payload["protocol"] as? String == helperProtocol,
+              payload["platform"] as? String == "darwin" else { return }
+        valid = true
+    }.resume()
+    _ = sem.wait(timeout: .now() + 1.5)
+    return valid
+}
+
+struct ScreenTarget {
+    let id: String
+    let name: String
+    let width: Int
+    let height: Int
+    let scale: Double
+    let isMain: Bool
+    let screen: NSScreen?
+    var info: [String: Any] {
+        ["id": id, "name": name, "width": width, "height": height, "scale": scale, "isMain": isMain]
+    }
+}
+
 func displayID(_ screen: NSScreen) -> String { String((screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value ?? 0) }
 func displayInfos() -> [[String: Any]] {
     NSScreen.screens.map { screen in
@@ -158,14 +267,37 @@ struct Assignment: Codable {
     // Keep this separate from the operation's first-frame fallback.
     var systemStaticPath: String? = nil
     var lastError: String?
+    var target: String? = nil
+    var displayId: String? = nil
+    var updatedAt: String? = nil
 }
-struct SavedModel: Codable { var revision: Int; var assignments: [String: Assignment] }
+struct SavedModel: Codable {
+    var revision: Int
+    var assignments: [String: Assignment]
+    var allDisplaysLive: Assignment? = nil
+}
 
-final class DesktopPlayerSlot {
+protocol PlayerSlotProtocol: AnyObject {
+    var isVisible: Bool { get }
+    var currentPlaybackTime: Double { get }
+    var playbackRate: Float { get }
+    func show(playing: Bool)
+    func setPlaying(_ playing: Bool)
+    func updateFrame(_ screen: NSScreen)
+    func tearDown()
+}
+
+final class DesktopPlayerSlot: PlayerSlotProtocol {
     let window: NSWindow, player: AVQueuePlayer, looper: AVPlayerLooper
     private let layer: AVPlayerLayer
     private var observation: NSKeyValueObservation?
     private var disposed = false
+    var isVisible: Bool { window.isVisible }
+    var currentPlaybackTime: Double {
+        let seconds = CMTimeGetSeconds(player.currentTime())
+        return seconds.isFinite ? seconds : 0
+    }
+    var playbackRate: Float { player.rate }
     init(screen: NSScreen, videoURL: URL, failure: @escaping (String) -> Void) {
         let scale = max(1.0, screen.backingScaleFactor)
         let win = NSWindow(contentRect: screen.frame, styleMask: [.borderless], backing: .buffered, defer: false)
@@ -187,6 +319,7 @@ final class DesktopPlayerSlot {
         }
     }
     func show(playing: Bool) { disposed = false; if playing { player.play() } else { player.pause() }; window.orderBack(nil) }
+    func setPlaying(_ playing: Bool) { if playing { player.play() } else { player.pause() } }
     func prepareForDisplay(timeout: TimeInterval = 8, completion: @escaping (Bool) -> Void) {
         disposed = false
         window.alphaValue = 0
@@ -215,6 +348,20 @@ final class DesktopPlayerSlot {
         layer.frame = window.contentView?.bounds ?? .zero
     }
     func tearDown() { disposed = true; observation = nil; player.pause(); looper.disableLooping(); player.removeAllItems(); layer.removeFromSuperlayer(); window.orderOut(nil); window.close() }
+}
+
+final class MockPlayerSlot: PlayerSlotProtocol {
+    let videoURL: URL
+    private(set) var isVisible = false
+    private(set) var playing = false
+    private(set) var tornDown = false
+    var currentPlaybackTime: Double { playing ? 1.0 : 0.0 }
+    var playbackRate: Float { playing ? 1.0 : 0.0 }
+    init(videoURL: URL) { self.videoURL = videoURL }
+    func show(playing: Bool) { tornDown = false; isVisible = true; self.playing = playing }
+    func setPlaying(_ playing: Bool) { self.playing = playing }
+    func updateFrame(_ screen: NSScreen) {}
+    func tearDown() { tornDown = true; isVisible = false; playing = false }
 }
 
 final class Operation {
@@ -314,7 +461,7 @@ final class HTTPConnection {
             case .receive(let op):
                 operation = op
                 if let op = op {
-                    let url = privateDir("incoming").appendingPathComponent("\(op.id).part")
+                    let url = app.privateSubdir("incoming").appendingPathComponent("\(op.id).part")
                     guard FileManager.default.createFile(atPath: url.path, contents: nil, attributes: [.posixPermissions: 0o600]) else { throw HelperFailure(code: "helper_error", message: "Could not create an upload file.", status: 500) }
                     fileURL = url; file = try FileHandle(forWritingTo: url); DispatchQueue.main.sync { op.file = url }
                 }
@@ -375,6 +522,10 @@ final class HelperHTTPServer {
             if case .ready = state { DispatchQueue.main.async(execute: onReady) }
             if case .failed(let error) = state {
                 let occupied = error == NWError.posix(.EADDRINUSE)
+                if occupied && existingValidHelperRunning() {
+                    DispatchQueue.main.async { NSApp.terminate(nil) }
+                    return
+                }
                 var owner = ""
                 if occupied {
                     let process = Process(), pipe = Pipe(); process.executableURL = URL(fileURLWithPath: "/usr/sbin/lsof")
@@ -399,18 +550,79 @@ final class PairingChallenge {
 
 final class WallpaperDaemonDelegate: NSObject, NSApplicationDelegate {
     private let credentials: PairingStore
+    private let baseDir: URL
+    private let launchAgent: LaunchAgentManager
+    private let testMode: Bool
+    private var mockScreens: [ScreenTarget]?
     private let server = HelperHTTPServer()
-    private var assignments: [String: Assignment] = [:], slots: [String: DesktopPlayerSlot] = [:], operations: [String: Operation] = [:]
+    private var assignments: [String: Assignment] = [:], allDisplaysLive: Assignment? = nil
+    private var slots: [String: PlayerSlotProtocol] = [:], operations: [String: Operation] = [:]
     private var stagedSlots: [String: [String: DesktopPlayerSlot]] = [:]
     private var operationOrder: [String] = [], activeID: String?, stateRevision = 0, topologyRevision = UUID().uuidString
     private var topologySignature = Data(), updatedAt = now(), statusItem: NSStatusItem?, signals: [DispatchSourceSignal] = []
     private var challenge: PairingChallenge?, pairingPanel: NSWindow?, pairingLabel: NSTextField?, challengeTimer: Timer?
-    private let modelURL = appSupportDir().appendingPathComponent("helper-model-v1.json")
-    init(credentials: PairingStore = PairingStore()) { self.credentials = credentials; super.init() }
+    private var duplicateInstance = false
+    private var modelURL: URL { baseDir.appendingPathComponent("helper-model-v1.json") }
+
+    init(
+        credentials: PairingStore? = nil,
+        baseDir: URL = appSupportDir(),
+        launchAgent: LaunchAgentManager = LaunchAgentManager(),
+        testMode: Bool = false,
+        mockScreens: [ScreenTarget]? = nil
+    ) {
+        self.baseDir = baseDir
+        self.credentials = credentials ?? PairingStore(testTokens: nil, fileURL: baseDir.appendingPathComponent("pairing.json"))
+        self.launchAgent = launchAgent
+        self.testMode = testMode
+        self.mockScreens = mockScreens
+        super.init()
+    }
+
+    func privateSubdir(_ name: String) -> URL { privateDir(name, baseDir: baseDir) }
+
+    private func currentScreens() -> [ScreenTarget] {
+        if let mockScreens { return mockScreens }
+        return NSScreen.screens.enumerated().map { index, screen in
+            ScreenTarget(
+                id: displayID(screen),
+                name: screen.localizedName,
+                width: Int(round(screen.frame.width * screen.backingScaleFactor)),
+                height: Int(round(screen.frame.height * screen.backingScaleFactor)),
+                scale: Double(screen.backingScaleFactor),
+                isMain: index == 0,
+                screen: screen
+            )
+        }
+    }
+
+    private func currentDisplayInfos() -> [[String: Any]] {
+        currentScreens().map(\.info)
+    }
+
+    private func resolveTargetScreens(_ target: String) throws -> [ScreenTarget] {
+        let screens = currentScreens()
+        guard !screens.isEmpty else { throw HelperFailure(code: "display_not_found", message: "No displays are available.", status: 409, retryable: true) }
+        if target == "all" { return screens }
+        if target == "main" { return [screens[0]] }
+        guard let screen = screens.first(where: { $0.id == target }) else { throw HelperFailure(code: "display_not_found", message: "The selected display is no longer connected.", status: 409, retryable: true) }
+        return [screen]
+    }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        NSApp.setActivationPolicy(.accessory); topologySignature = jsonData(displayInfos())
+        NSApp.setActivationPolicy(.accessory)
+        if existingValidHelperRunning() {
+            duplicateInstance = true
+            NSApp.terminate(nil)
+            return
+        }
+        topologySignature = jsonData(currentDisplayInfos())
         do { try server.start(app: self) { [weak self] in self?.listenerReady() } } catch {
+            if existingValidHelperRunning() {
+                duplicateInstance = true
+                NSApp.terminate(nil)
+                return
+            }
             printJSON(["ok": false, "error": ["code": "port_in_use", "message": "Could not bind 127.0.0.1:47321.", "retryable": true]])
             NSApp.terminate(nil); return
         }
@@ -422,15 +634,21 @@ final class WallpaperDaemonDelegate: NSObject, NSApplicationDelegate {
             signal(sig, SIG_IGN); let source = DispatchSource.makeSignalSource(signal: sig, queue: .main)
             source.setEventHandler { NSApp.terminate(nil) }; source.resume(); signals.append(source)
         }
-        try? "\(getpid())\n".write(to: appSupportDir().appendingPathComponent("daemon.pid"), atomically: true, encoding: .utf8)
+        try? "\(getpid())\n".write(to: baseDir.appendingPathComponent("daemon.pid"), atomically: true, encoding: .utf8)
         if CommandLine.arguments.contains("--daemon") { legacyReload() }; changed()
     }
     func applicationWillTerminate(_ notification: Notification) {
+        if duplicateInstance { return }
         if let pending = challenge, pending.status == "pending" { pending.status = "denied" }
         clearPairing()
-        server.stop(); for slot in slots.values { slot.tearDown() }
+        // Never clear helper-model-v1.json or live intent on quit/reboot; only release live playback windows/handles.
+        server.stop()
+        for slot in slots.values { slot.tearDown() }
+        slots.removeAll()
+        for staged in stagedSlots.values { staged.values.forEach { $0.tearDown() } }
+        stagedSlots.removeAll()
         for op in operations.values where !op.terminal { if let file = op.file { try? FileManager.default.removeItem(at: file) } }
-        let url = appSupportDir().appendingPathComponent("daemon.pid")
+        let url = baseDir.appendingPathComponent("daemon.pid")
         if (try? String(contentsOf: url, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)) == String(getpid()) { try? FileManager.default.removeItem(at: url) }
     }
     func application(_ application: NSApplication, open urls: [URL]) {
@@ -447,10 +665,10 @@ final class WallpaperDaemonDelegate: NSObject, NSApplicationDelegate {
         DistributedNotificationCenter.default().addObserver(self, selector: #selector(legacyReload), name: reloadNotification, object: nil)
     }
     private func applyUserPlayback() {
-        for (id, slot) in slots { if assignments[id]?.paused == true { slot.player.pause() } else { slot.player.play() } }; changed()
+        for (id, slot) in slots { slot.setPlaying(assignments[id]?.paused != true) }; changed()
     }
     @objc private func screenChanged() {
-        let signature = jsonData(displayInfos()); guard signature != topologySignature else { return }
+        let signature = jsonData(currentDisplayInfos()); guard signature != topologySignature else { return }
         topologySignature = signature; topologyRevision = UUID().uuidString
         let pendingStaged = stagedSlots
         stagedSlots.removeAll()
@@ -460,35 +678,101 @@ final class WallpaperDaemonDelegate: NSObject, NSApplicationDelegate {
                 abandon(operation, failure: HelperFailure(code: "display_topology_changed", message: "Displays changed before playback could start.", status: 409, retryable: true))
             }
         }
-        let connected = Set(NSScreen.screens.map(displayID))
+        let screens = currentScreens()
+        let connected = Set(screens.map(\.id))
         for id in Array(slots.keys) where !connected.contains(id) { slots.removeValue(forKey: id)?.tearDown() }
-        for screen in NSScreen.screens {
-            let id = displayID(screen)
-            if let slot = slots[id] { slot.updateFrame(screen) }
-            else if let assignment = assignments[id], assignment.mode == "live", assignment.lastError == nil { makeSlot(screen: screen, assignment: assignment) }
+        for screenInfo in screens {
+            let id = screenInfo.id
+            if let slot = slots[id] {
+                if let screen = screenInfo.screen { slot.updateFrame(screen) }
+            } else if let assignment = assignments[id], assignment.mode == "live", assignment.lastError == nil {
+                if isRestorableLiveVideo(assignment.path) { makeSlot(screenInfo: screenInfo, assignment: assignment) }
+                else { assignments.removeValue(forKey: id) }
+            } else if var allLive = allDisplaysLive, assignments[id] == nil {
+                if isRestorableLiveVideo(allLive.path) {
+                    allLive.displayId = id; allLive.lastError = nil
+                    assignments[id] = allLive
+                    makeSlot(screenInfo: screenInfo, assignment: allLive)
+                } else {
+                    allDisplaysLive = nil
+                }
+            }
         }; changed()
     }
-    private func makeSlot(screen: NSScreen, assignment: Assignment) {
-        let id = displayID(screen)
-        guard FileManager.default.fileExists(atPath: assignment.path) else { assignments[id]?.lastError = "The saved video is missing."; return }
+    private func makeSlot(screenInfo: ScreenTarget, assignment: Assignment) {
+        let id = screenInfo.id
+        guard isRestorableLiveVideo(assignment.path) else {
+            assignments.removeValue(forKey: id)
+            slots.removeValue(forKey: id)?.tearDown()
+            return
+        }
         let expectedPath = assignment.path
-        let slot = DesktopPlayerSlot(screen: screen, videoURL: URL(fileURLWithPath: assignment.path)) { [weak self] message in
-            guard let self = self, self.assignments[id]?.path == expectedPath else { return }
-            self.assignments[id]?.lastError = message; self.slots.removeValue(forKey: id)?.tearDown(); self.changed()
+        let slot: PlayerSlotProtocol
+        if testMode || screenInfo.screen == nil {
+            slot = MockPlayerSlot(videoURL: URL(fileURLWithPath: assignment.path))
+        } else {
+            slot = DesktopPlayerSlot(screen: screenInfo.screen!, videoURL: URL(fileURLWithPath: assignment.path)) { [weak self] message in
+                guard let self = self, self.assignments[id]?.path == expectedPath else { return }
+                self.assignments[id]?.lastError = message; self.slots.removeValue(forKey: id)?.tearDown(); self.changed()
+            }
         }
         slots.removeValue(forKey: id)?.tearDown(); slots[id] = slot; slot.show(playing: !assignment.paused)
     }
-    private func restoreModel() {
-        guard let data = try? Data(contentsOf: modelURL), let saved = try? JSONDecoder().decode(SavedModel.self, from: data) else { return }
-        stateRevision = saved.revision; assignments = saved.assignments
-        if !CommandLine.arguments.contains("--no-restore") {
-            for screen in NSScreen.screens { if let assignment = assignments[displayID(screen)], assignment.mode == "live" { makeSlot(screen: screen, assignment: assignment) } }
-        } else { assignments = [:] }
+    func restoreModel(skipRestore: Bool = CommandLine.arguments.contains("--no-restore")) {
+        guard let data = try? Data(contentsOf: modelURL),
+              let saved = try? JSONDecoder().decode(SavedModel.self, from: data) else { return }
+        stateRevision = saved.revision
+        if skipRestore {
+            assignments = [:]
+            allDisplaysLive = nil
+            return
+        }
+        var cleanedAssignments: [String: Assignment] = [:]
+        var modelDirty = false
+        for (id, var assignment) in saved.assignments {
+            if assignment.mode == "live" {
+                if isRestorableLiveVideo(assignment.path) {
+                    assignment.lastError = nil
+                    cleanedAssignments[id] = assignment
+                } else {
+                    modelDirty = true
+                }
+            } else {
+                cleanedAssignments[id] = assignment
+            }
+        }
+        var cleanedAllLive = saved.allDisplaysLive
+        if let allLive = cleanedAllLive {
+            if allLive.mode != "live" || !isRestorableLiveVideo(allLive.path) {
+                cleanedAllLive = nil
+                modelDirty = true
+            }
+        }
+        assignments = cleanedAssignments
+        allDisplaysLive = cleanedAllLive
+        for screenInfo in currentScreens() {
+            let id = screenInfo.id
+            if let assignment = assignments[id], assignment.mode == "live" {
+                makeSlot(screenInfo: screenInfo, assignment: assignment)
+            } else if var allLive = allDisplaysLive, assignments[id] == nil {
+                allLive.displayId = id
+                allLive.lastError = nil
+                assignments[id] = allLive
+                makeSlot(screenInfo: screenInfo, assignment: allLive)
+                modelDirty = true
+            }
+        }
+        if modelDirty { saveModel() }
+    }
+    private func saveModel() {
+        guard let data = try? JSONEncoder().encode(SavedModel(revision: stateRevision, assignments: assignments, allDisplaysLive: allDisplaysLive)) else { return }
+        try? writeAtomicFile(data, to: modelURL, directoryPermissions: 0o700, filePermissions: 0o600)
     }
     private func changed() {
         stateRevision += 1; updatedAt = now()
-        if let data = try? JSONEncoder().encode(SavedModel(revision: stateRevision, assignments: assignments)) { try? data.write(to: modelURL, options: .atomic) }
-        try? jsonData(legacyStatus()).write(to: appSupportDir().appendingPathComponent("state.json"), options: .atomic); rebuildMenu()
+        saveModel()
+        try? writeAtomicFile(jsonData(legacyStatus()), to: baseDir.appendingPathComponent("state.json"), directoryPermissions: 0o700, filePermissions: 0o600)
+        rebuildMenu()
     }
     private func state(for id: String) -> String {
         if let error = assignments[id]?.lastError, !error.isEmpty { return "error" }
@@ -499,24 +783,26 @@ final class WallpaperDaemonDelegate: NSObject, NSApplicationDelegate {
             if op.kind == "control", op.action == "stop" { return "stopping" }
             return op.state == "uploading" ? "uploading" : "applying"
         }
-        let states = NSScreen.screens.map { state(for: displayID($0)) }
+        let states = currentScreens().map { state(for: $0.id) }
         if states.contains("error") { return "error" }; if states.contains("running") { return "running" }; if states.contains("paused") { return "paused" }; return "idle"
     }
     func status(origin: String) -> [String: Any] {
-        let displays = displayInfos().map { info -> [String: Any] in
+        let displays = currentDisplayInfos().map { info -> [String: Any] in
             var display = info; let id = info["id"] as! String
             display["state"] = state(for: id); display["lastError"] = assignments[id]?.lastError as Any? ?? NSNull()
             if let slot = slots[id] {
-                let seconds = CMTimeGetSeconds(slot.player.currentTime())
-                display["playbackTime"] = seconds.isFinite ? seconds : 0
-                display["playbackRate"] = slot.player.rate
-                display["mounted"] = slot.window.isVisible
+                display["playbackTime"] = slot.currentPlaybackTime
+                display["playbackRate"] = slot.playbackRate
+                display["mounted"] = slot.isVisible
             }
             if let assignment = assignments[id] { display["mode"] = assignment.mode; display["resolution"] = assignment.resolution; display["presetTitle"] = assignment.presetTitle }; return display
         }
         return ["protocol": helperProtocol, "version": helperVersion, "platform": "darwin", "paired": credentials.token(for: origin) != nil,
                 "state": globalState(), "stateRevision": stateRevision, "displayTopologyRevision": topologyRevision, "updatedAt": updatedAt,
-                "displays": displays, "activeOperation": activeID as Any? ?? NSNull()]
+                "displays": displays, "activeOperation": activeID as Any? ?? NSNull(),
+                "launchAtLogin": launchAgent.isEnabled,
+                "launchAtLoginSupported": launchAgent.isSupported,
+                "launchAtLoginBlockedReason": launchAgent.blockedReason as Any? ?? NSNull()]
     }
     private func legacyStatus() -> [String: Any] {
         let active = assignments.sorted(by: { $0.key < $1.key }).first { $0.value.mode == "live" }, assignment = assignments.sorted(by: { $0.key < $1.key }).first { $0.value.mode == "live" }?.value
@@ -557,12 +843,16 @@ final class WallpaperDaemonDelegate: NSObject, NSApplicationDelegate {
             }
             if pairCancel { guard request.length <= 8 * 1024 else { throw HelperFailure(code: "payload_too_large", message: "Pairing cancel request is too large.", status: 413) }; return .receive(nil) }
             try authenticate(request); if request.method == "GET" { return .receive(nil) }
+            if request.path == "/settings/launch-at-login", request.method == "POST" {
+                guard request.length <= 8 * 1024 else { throw HelperFailure(code: "payload_too_large", message: "Settings request is too large.", status: 413) }
+                return .receive(nil)
+            }
             try mutationCheck(request)
             if let kind = ["/wallpaper/static": "static", "/wallpaper/live": "live", "/wallpaper/fallback-frame": "fallback-frame"][request.path] {
                 guard request.headers["content-type"]?.lowercased() == (kind == "live" ? "video/mp4" : "image/png"), request.length > 0 else { throw HelperFailure(code: "invalid_media", message: "A raw PNG or H.264 MP4 upload is required.", status: 415) }
                 guard request.length <= (kind == "live" ? liveLimit : pngLimit) else { throw HelperFailure(code: "payload_too_large", message: "Upload exceeds the media size limit.", status: 413) }
                 if kind == "live" && !["1080p", "4k"].contains(request.query["resolution"] ?? "4k") { throw HelperFailure(code: "invalid_media", message: "Resolution must be 1080p or 4k.") }
-                let target = request.query["target"] ?? "all"; _ = try targetScreens(target)
+                let target = request.query["target"] ?? "all"; _ = try resolveTargetScreens(target)
                 if let previous = operations.values.first(where: { $0.origin == request.origin && $0.key == request.headers["idempotency-key"] }) {
                     guard previous.fingerprint == request.fingerprint else { throw HelperFailure(code: "invalid_state", message: "Idempotency key was already used for a different request.", status: 409) }; return .reply(HTTPReply(status: 202, data: previous.json, operationID: previous.id))
                 }
@@ -594,6 +884,15 @@ final class WallpaperDaemonDelegate: NSObject, NSApplicationDelegate {
             if request.method == "GET", request.path.hasPrefix("/operations/") {
                 let id = String(request.path.dropFirst("/operations/".count)); guard let op = operations[id], op.origin == request.origin else { throw HelperFailure(code: "invalid_state", message: "Operation was not found.", status: 404) }; return HTTPReply(data: op.json, operationID: op.id)
             }
+            if request.path == "/settings/launch-at-login", request.method == "POST" {
+                let json = try parseBody(body)
+                guard let rawEnabled = json["enabled"] as? NSNumber, CFGetTypeID(rawEnabled) == CFBooleanGetTypeID() else {
+                    throw HelperFailure(code: "invalid_state", message: "Field 'enabled' must be a boolean.", status: 400)
+                }
+                try launchAgent.setEnabled(rawEnabled.boolValue)
+                changed()
+                return HTTPReply(status: 200, data: status(origin: request.origin))
+            }
             try mutationCheck(request)
             if let op = operation, let file = file {
                 guard !op.terminal else { return HTTPReply(status: 202, data: op.json, operationID: op.id) }
@@ -616,7 +915,7 @@ final class WallpaperDaemonDelegate: NSObject, NSApplicationDelegate {
             if request.path == "/wallpaper/control", request.method == "POST" {
                 let json = try parseBody(body)
                 guard let action = json["action"] as? String, ["pause", "resume", "stop"].contains(action) else { throw HelperFailure(code: "invalid_state", message: "Control must be pause, resume, or stop.") }
-                let target = json["target"] as? String ?? "all"; _ = try targetScreens(target)
+                let target = json["target"] as? String ?? "all"; _ = try resolveTargetScreens(target)
                 let fingerprint = String(data: jsonData(json), encoding: .utf8) ?? ""
                 if let previous = operations.values.first(where: { $0.origin == request.origin && $0.key == request.headers["idempotency-key"] }) {
                     guard previous.fingerprint == request.fingerprint + fingerprint else { throw HelperFailure(code: "invalid_state", message: "Idempotency key was already used.", status: 409) }; return HTTPReply(data: previous.json, operationID: previous.id)
@@ -644,13 +943,14 @@ final class WallpaperDaemonDelegate: NSObject, NSApplicationDelegate {
     private func validateParent(_ id: String?, origin: String, target: String) throws {
         guard let id = id, let parent = operations[id], parent.origin == origin, parent.kind == "live", parent.state == "completed" else { throw HelperFailure(code: "invalid_state", message: "Fallback frame requires a completed live operation.", status: 409) }
         guard parent.target == target else { throw HelperFailure(code: "invalid_state", message: "Fallback frame target must exactly match its live operation.", status: 409) }
-        guard try targetScreens(target).map(displayID).allSatisfy({ assignments[$0]?.operationID == id && assignments[$0]?.mode == "live" }) else { throw HelperFailure(code: "invalid_state", message: "The live wallpaper was replaced on a selected display.", status: 409) }
+        guard try resolveTargetScreens(target).map(\.id).allSatisfy({ assignments[$0]?.operationID == id && assignments[$0]?.mode == "live" }) else { throw HelperFailure(code: "invalid_state", message: "The live wallpaper was replaced on a selected display.", status: 409) }
     }
     private func validateAndApply(_ op: Operation) {
         guard let file = op.file else { return }; let live = op.kind == "live", resolution = op.resolution
+        let incomingDir = privateSubdir("incoming")
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             var failure: HelperFailure?
-            do { if live { try validateVideo(file, resolution: resolution) } else { try validatePNG(file) } }
+            do { if live { try validateVideo(file, resolution: resolution, tempDir: incomingDir) } else { try validatePNG(file) } }
             catch let error as HelperFailure { failure = error }
             catch { failure = HelperFailure(code: "invalid_media", message: "Media could not be decoded.") }
             DispatchQueue.main.async {
@@ -658,23 +958,66 @@ final class WallpaperDaemonDelegate: NSObject, NSApplicationDelegate {
                 do {
                     guard op.topology == self.topologyRevision else { throw HelperFailure(code: "display_topology_changed", message: "Displays changed during upload.", status: 409, retryable: true) }
                     if op.kind == "fallback-frame" { try self.validateParent(op.parentID, origin: op.origin, target: op.target) }
-                    let screens = try targetScreens(op.target), destination = privateDir("helper-media").appendingPathComponent("\(op.id).\(live ? "mp4" : "png")")
+                    let screens = try self.resolveTargetScreens(op.target), destination = self.privateSubdir("helper-media").appendingPathComponent("\(op.id).\(live ? "mp4" : "png")")
                     try FileManager.default.moveItem(at: file, to: destination); op.file = destination
                     if live {
-                        self.stageLiveSlots(op, screens: screens, videoURL: destination)
+                        let realScreens = screens.compactMap(\.screen)
+                        if self.testMode || realScreens.count != screens.count {
+                            self.applyMockLiveSlots(op, screens: screens, videoURL: destination)
+                        } else {
+                            self.stageLiveSlots(op, screens: realScreens, videoURL: destination)
+                        }
                         return
                     } else {
-                        try applyDesktopImage(destination, screens: screens)
-                        for screen in screens {
-                            let id = displayID(screen)
-                            if op.kind == "fallback-frame" { self.assignments[id]?.fallbackPath = destination.path }
-                            else { self.slots.removeValue(forKey: id)?.tearDown(); self.assignments[id] = Assignment(mode: "static", path: destination.path, resolution: pngResolution(destination), presetTitle: op.title, paused: false, operationID: op.id) }
+                        let realScreens = screens.compactMap(\.screen)
+                        if !self.testMode && !realScreens.isEmpty {
+                            try applyDesktopImage(destination, screens: realScreens)
+                        }
+                        let ts = now()
+                        if op.kind == "fallback-frame" {
+                            for screenInfo in screens { self.assignments[screenInfo.id]?.fallbackPath = destination.path }
+                            if op.target == "all", self.allDisplaysLive?.operationID == op.parentID {
+                                self.allDisplaysLive?.fallbackPath = destination.path
+                            }
+                        } else {
+                            self.allDisplaysLive = nil
+                            if op.target == "all" {
+                                for (id, existing) in self.assignments where existing.mode == "live" {
+                                    self.slots.removeValue(forKey: id)?.tearDown()
+                                    self.assignments.removeValue(forKey: id)
+                                }
+                            }
+                            for screenInfo in screens {
+                                let id = screenInfo.id
+                                self.slots.removeValue(forKey: id)?.tearDown()
+                                self.assignments[id] = Assignment(mode: "static", path: destination.path, resolution: pngResolution(destination), presetTitle: op.title, paused: false, operationID: op.id, target: op.target, displayId: id, updatedAt: ts)
+                            }
                         }
                     }; self.complete(op)
                 } catch let error as HelperFailure { self.abandon(op, failure: error) }
                 catch { self.abandon(op, failure: HelperFailure(code: "helper_error", message: "Could not apply wallpaper.", status: 500)) }
             }
         }
+    }
+    private func applyMockLiveSlots(_ op: Operation, screens: [ScreenTarget], videoURL: URL) {
+        let ts = now()
+        for screenInfo in screens {
+            let id = screenInfo.id
+            let old = assignments[id]
+            let preservedStatic = old?.mode == "static" ? old?.path : old?.systemStaticPath
+            let assignment = Assignment(mode: "live", path: videoURL.path, resolution: op.resolution, presetTitle: op.title, paused: false, operationID: op.id, systemStaticPath: preservedStatic, target: op.target, displayId: id, updatedAt: ts)
+            assignments[id] = assignment
+            let slot = MockPlayerSlot(videoURL: videoURL)
+            slots.removeValue(forKey: id)?.tearDown()
+            slots[id] = slot
+            slot.show(playing: true)
+        }
+        if op.target == "all" {
+            allDisplaysLive = Assignment(mode: "live", path: videoURL.path, resolution: op.resolution, presetTitle: op.title, paused: false, operationID: op.id, target: "all", displayId: nil, updatedAt: ts)
+        } else {
+            allDisplaysLive = nil
+        }
+        complete(op)
     }
     private func stageLiveSlots(_ op: Operation, screens: [NSScreen], videoURL: URL) {
         guard !op.terminal, op.topology == topologyRevision else {
@@ -701,13 +1044,19 @@ final class WallpaperDaemonDelegate: NSObject, NSApplicationDelegate {
                 abandon(current, failure: HelperFailure(code: "display_topology_changed", message: "Displays changed before playback could start.", status: 409, retryable: true)); return
             }
             guard let readySlots = stagedSlots.removeValue(forKey: current.id) else { return }
-            var oldSlots: [DesktopPlayerSlot] = []
+            var oldSlots: [PlayerSlotProtocol] = []
+            let ts = now()
             for screen in screens {
                 let display = displayID(screen)
                 let old = assignments[display]
                 let preservedStatic = NSWorkspace.shared.desktopImageURL(for: screen)?.path ?? (old?.mode == "static" ? old?.path : old?.systemStaticPath)
-                assignments[display] = Assignment(mode: "live", path: videoURL.path, resolution: current.resolution, presetTitle: current.title, paused: false, operationID: current.id, systemStaticPath: preservedStatic)
+                assignments[display] = Assignment(mode: "live", path: videoURL.path, resolution: current.resolution, presetTitle: current.title, paused: false, operationID: current.id, systemStaticPath: preservedStatic, target: current.target, displayId: display, updatedAt: ts)
                 if let oldSlot = slots[display] { oldSlots.append(oldSlot) }
+            }
+            if current.target == "all" {
+                allDisplaysLive = Assignment(mode: "live", path: videoURL.path, resolution: current.resolution, presetTitle: current.title, paused: false, operationID: current.id, target: "all", displayId: nil, updatedAt: ts)
+            } else {
+                allDisplaysLive = nil
             }
             for (display, slot) in readySlots { slots[display] = slot; slot.window.alphaValue = 1; slot.show(playing: true) }
             oldSlots.forEach { $0.tearDown() }
@@ -718,31 +1067,58 @@ final class WallpaperDaemonDelegate: NSObject, NSApplicationDelegate {
         }
     }
     private func control(_ action: String, target: String) throws {
-        let screens = try targetScreens(target), liveIDs = try targetScreens(target).map(displayID).filter { assignments[$0]?.mode == "live" }
+        let screens = try resolveTargetScreens(target)
+        let targetIDs = screens.map(\.id)
+        let liveIDs = targetIDs.filter { assignments[$0]?.mode == "live" }
         if action != "stop" && liveIDs.isEmpty { throw HelperFailure(code: "invalid_state", message: "No live wallpaper is active on the selected displays.", status: 409) }
-        for id in liveIDs {
-            if action == "stop" {
+        if action == "stop" {
+            allDisplaysLive = nil
+            let stopIDs = target == "all" ? Array(Set(liveIDs + assignments.filter { $0.value.mode == "live" }.map(\.key))) : liveIDs
+            for id in stopIDs {
                 slots.removeValue(forKey: id)?.tearDown()
-                if let old = assignments[id], let fallback = old.fallbackPath ?? old.systemStaticPath { assignments[id] = Assignment(mode: "static", path: fallback, resolution: old.resolution, presetTitle: old.presetTitle, paused: false, operationID: old.operationID) }
-                else { assignments.removeValue(forKey: id) }
-            } else {
-                assignments[id]?.paused = action == "pause"
-                if action == "resume", let screen = screens.first(where: { displayID($0) == id }), slots[id] == nil, var assignment = assignments[id] { assignment.lastError = nil; assignments[id] = assignment; makeSlot(screen: screen, assignment: assignment) }
+                if let old = assignments[id], let fallback = old.fallbackPath ?? old.systemStaticPath {
+                    assignments[id] = Assignment(mode: "static", path: fallback, resolution: old.resolution, presetTitle: old.presetTitle, paused: false, operationID: old.operationID, target: old.target, displayId: id, updatedAt: now())
+                } else {
+                    assignments.removeValue(forKey: id)
+                }
             }
-        }; applyUserPlayback()
+        } else {
+            if target == "all" { allDisplaysLive?.paused = (action == "pause") }
+            for id in liveIDs {
+                assignments[id]?.paused = action == "pause"
+                if action == "resume", let screenInfo = screens.first(where: { $0.id == id }), slots[id] == nil, var assignment = assignments[id] {
+                    assignment.lastError = nil; assignments[id] = assignment; makeSlot(screenInfo: screenInfo, assignment: assignment)
+                }
+            }
+        }
+        applyUserPlayback()
     }
     private func pruneMedia() {
-        let systemPaths = NSScreen.screens.compactMap { NSWorkspace.shared.desktopImageURL(for: $0)?.path }
-        let retained = Set(assignments.values.flatMap { [$0.path, $0.fallbackPath, $0.systemStaticPath].compactMap { $0 } } + systemPaths)
-        let files = ((try? FileManager.default.contentsOfDirectory(at: privateDir("helper-media"), includingPropertiesForKeys: [.contentModificationDateKey, .isRegularFileKey, .isSymbolicLinkKey])) ?? []).filter {
+        func canonicalPath(_ path: String) -> String {
+            URL(fileURLWithPath: path).resolvingSymlinksInPath().standardizedFileURL.path
+        }
+        let systemPaths = testMode ? [] : NSScreen.screens.compactMap { NSWorkspace.shared.desktopImageURL(for: $0)?.path }
+        var retainedPaths = assignments.values.flatMap { [$0.path, $0.fallbackPath, $0.systemStaticPath].compactMap { $0 } }
+        if let allLive = allDisplaysLive {
+            retainedPaths += [allLive.path, allLive.fallbackPath, allLive.systemStaticPath].compactMap { $0 }
+        }
+        if let persistedData = try? Data(contentsOf: modelURL), let persisted = try? JSONDecoder().decode(SavedModel.self, from: persistedData) {
+            retainedPaths += persisted.assignments.values.flatMap { [$0.path, $0.fallbackPath, $0.systemStaticPath].compactMap { $0 } }
+            if let persistedAll = persisted.allDisplaysLive {
+                retainedPaths += [persistedAll.path, persistedAll.fallbackPath, persistedAll.systemStaticPath].compactMap { $0 }
+            }
+        }
+        let retained = Set((retainedPaths + systemPaths).map(canonicalPath))
+        let files = ((try? FileManager.default.contentsOfDirectory(at: privateSubdir("helper-media"), includingPropertiesForKeys: [.contentModificationDateKey, .isRegularFileKey, .isSymbolicLinkKey])) ?? []).filter {
             let values = try? $0.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
             return values?.isRegularFile == true && values?.isSymbolicLink != true && UUID(uuidString: $0.deletingPathExtension().lastPathComponent) != nil
         }.sorted { ((try? $0.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast) > ((try? $1.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast) }
-        let recent = Set(files.filter { !retained.contains($0.path) }.prefix(2).map(\.path))
+        let recent = Set(files.filter { !retained.contains(canonicalPath($0.path)) }.prefix(2).map { canonicalPath($0.path) })
         for file in files {
             let values = try? file.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
+            let resolved = canonicalPath(file.path)
             if values?.isRegularFile == true, values?.isSymbolicLink != true,
-               !retained.contains(file.path), !recent.contains(file.path), UUID(uuidString: file.deletingPathExtension().lastPathComponent) != nil {
+               !retained.contains(resolved), !recent.contains(resolved), UUID(uuidString: file.deletingPathExtension().lastPathComponent) != nil {
                 try? FileManager.default.removeItem(at: file)
             }
         }
@@ -814,10 +1190,10 @@ final class WallpaperDaemonDelegate: NSObject, NSApplicationDelegate {
     }
     private func setupMenu() {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-        item.button?.image = NSImage(systemSymbolName: "sparkles", accessibilityDescription: "FocusLab Helper"); item.button?.image?.isTemplate = true; item.button?.toolTip = "FocusLab Helper"; statusItem = item; rebuildMenu()
+        item.button?.image = NSImage(systemSymbolName: "sparkles", accessibilityDescription: "FocusLab Helper"); item.button?.image?.isTemplate = true; item.button?.toolTip = "FocusLab 壁纸小助手 v\(helperVersion)"; statusItem = item; rebuildMenu()
     }
     private func rebuildMenu() {
-        guard let item = statusItem else { return }; let menu = NSMenu(), summary = NSMenuItem(title: "FocusLab · \(globalState())", action: nil, keyEquivalent: ""); summary.isEnabled = false
+        guard !testMode, let item = statusItem else { return }; let menu = NSMenu(), summary = NSMenuItem(title: "FocusLab v\(helperVersion) · \(globalState())", action: nil, keyEquivalent: ""); summary.isEnabled = false
         if let challenge = challenge, challenge.status == "pending", challenge.expires > Date() {
             let origin = challenge.origin.isEmpty ? "本机应用" : challenge.origin
             let allow = NSMenuItem(title: "允许 \(origin) 配对", action: #selector(menuAllowPending), keyEquivalent: "")
@@ -831,17 +1207,60 @@ final class WallpaperDaemonDelegate: NSObject, NSApplicationDelegate {
         for screen in NSScreen.screens {
             let id = displayID(screen), entry = NSMenuItem(title: "\(screen.localizedName) · \(state(for: id))", action: nil, keyEquivalent: "")
             let submenu = NSMenu()
-            for (label, action) in [("暂停", "pause"), ("继续", "resume"), ("停止动态壁纸", "stop")] {
+            for (label, action) in [("暂停动态壁纸", "pause"), ("继续动态壁纸", "resume"), ("停止动态壁纸（恢复静态）", "stop")] {
                 let controlItem = NSMenuItem(title: label, action: #selector(menuDisplayControl(_:)), keyEquivalent: "")
                 controlItem.target = self; controlItem.representedObject = ["target": id, "action": action]; submenu.addItem(controlItem)
             }
             entry.submenu = submenu; menu.addItem(entry)
         }
         menu.addItem(.separator())
-        for (title, action) in [("Pause live wallpaper", #selector(menuPause)), ("Resume live wallpaper", #selector(menuResume)), ("Stop live wallpaper", #selector(menuStop)), ("导入壁纸文件…", #selector(menuImport)), ("Revoke all paired websites", #selector(menuRevokeAll)), ("Open FocusLab", #selector(menuOpen)), ("Quit helper", #selector(menuQuit))] { let entry = NSMenuItem(title: title, action: action, keyEquivalent: ""); entry.target = self; menu.addItem(entry) }; item.menu = menu
+        for (title, action) in [
+            ("暂停动态壁纸", #selector(menuPause)),
+            ("继续动态壁纸", #selector(menuResume)),
+            ("停止动态壁纸（恢复静态）", #selector(menuStop)),
+        ] {
+            let entry = NSMenuItem(title: title, action: action, keyEquivalent: "")
+            entry.target = self; menu.addItem(entry)
+        }
+        menu.addItem(.separator())
+        let launchItem = NSMenuItem(title: "开机自动启动并续播壁纸", action: #selector(menuToggleLaunchAtLogin), keyEquivalent: "")
+        launchItem.target = self
+        launchItem.state = launchAgent.isEnabled ? .on : .off
+        menu.addItem(launchItem)
+        menu.addItem(.separator())
+        for (title, action) in [
+            ("导入壁纸文件…", #selector(menuImport)),
+            ("撤销所有已配对网站", #selector(menuRevokeAll)),
+            ("打开 FocusLab", #selector(menuOpen)),
+            ("退出小助手（下次打开自动续播）", #selector(menuQuit)),
+        ] {
+            let entry = NSMenuItem(title: title, action: action, keyEquivalent: "")
+            entry.target = self; menu.addItem(entry)
+        }
+        item.menu = menu
     }
     @objc private func menuAllowPending() { allowPairing() }
     @objc private func menuFocusPairing() { presentPairingPanel() }
+    @objc private func menuToggleLaunchAtLogin() {
+        if launchAgent.isTranslocated {
+            let alert = NSAlert()
+            alert.messageText = "无法开启开机自启"
+            alert.informativeText = "请先将小助手拖到「应用程序」后再开启开机自启"
+            if #available(macOS 14.0, *) { NSApp.activate() } else { NSApp.activate(ignoringOtherApps: true) }
+            alert.runModal()
+            return
+        }
+        do {
+            try launchAgent.setEnabled(!launchAgent.isEnabled)
+            changed()
+        } catch {
+            let alert = NSAlert()
+            alert.messageText = "无法更新开机自启设置"
+            alert.informativeText = (error as? HelperFailure)?.message ?? error.localizedDescription
+            if #available(macOS 14.0, *) { NSApp.activate() } else { NSApp.activate(ignoringOtherApps: true) }
+            alert.runModal()
+        }
+    }
     @objc private func menuImport() {
         let panel = NSOpenPanel(); panel.allowedContentTypes = [.png, .mpeg4Movie]; panel.allowsMultipleSelection = false
         panel.canChooseDirectories = false; panel.prompt = "设为壁纸"
@@ -861,7 +1280,7 @@ final class WallpaperDaemonDelegate: NSObject, NSApplicationDelegate {
             } else { resolution = pngResolution(url) }
             let request = HTTPRequest(method: "POST", path: live ? "/wallpaper/live" : "/wallpaper/static", query: ["target": "all", "resolution": resolution, "presetTitle": url.deletingPathExtension().lastPathComponent], headers: ["origin": "native-menu", "idempotency-key": UUID().uuidString], length: bytes)
             let operation = Operation(kind: live ? "live" : "static", request: request, topology: topologyRevision, target: "all")
-            let incoming = privateDir("incoming").appendingPathComponent("\(operation.id).part")
+            let incoming = privateSubdir("incoming").appendingPathComponent("\(operation.id).part")
             try FileManager.default.copyItem(at: url, to: incoming)
             operation.file = incoming; operation.state = "applying"; addOperation(operation); activeID = operation.id; changed(); validateAndApply(operation)
         } catch {
@@ -886,22 +1305,49 @@ final class WallpaperDaemonDelegate: NSObject, NSApplicationDelegate {
     @objc private func menuQuit() { NSApp.terminate(nil) }
     @objc private func legacyControl(_ notification: Notification) { if let action = notification.object as? String, ["pause", "resume", "stop"].contains(action) { try? control(action, target: "all") } }
     @objc private func legacyReload() {
-        guard let data = try? Data(contentsOf: appSupportDir().appendingPathComponent("live-config.json")), let config = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
-              let path = config["videoPath"] as? String, FileManager.default.fileExists(atPath: path), let screens = try? targetScreens(config["target"] as? String ?? "all") else { return }
-        for screen in screens {
-            let assignment = Assignment(mode: "live", path: path, resolution: config["resolution"] as? String ?? "4k", presetTitle: config["presetTitle"] as? String ?? "", paused: config["paused"] as? Bool ?? false, operationID: "legacy")
-            assignments[displayID(screen)] = assignment; makeSlot(screen: screen, assignment: assignment)
-        }; changed()
+        guard let data = try? Data(contentsOf: baseDir.appendingPathComponent("live-config.json")), let config = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+              let path = config["videoPath"] as? String, isRestorableLiveVideo(path), let screens = try? resolveTargetScreens(config["target"] as? String ?? "all") else { return }
+        let target = config["target"] as? String ?? "all"
+        let ts = now()
+        for screenInfo in screens {
+            let assignment = Assignment(mode: "live", path: path, resolution: config["resolution"] as? String ?? "4k", presetTitle: config["presetTitle"] as? String ?? "", paused: config["paused"] as? Bool ?? false, operationID: "legacy", target: target, displayId: screenInfo.id, updatedAt: ts)
+            assignments[screenInfo.id] = assignment; makeSlot(screenInfo: screenInfo, assignment: assignment)
+        }
+        if target == "all" {
+            allDisplaysLive = Assignment(mode: "live", path: path, resolution: config["resolution"] as? String ?? "4k", presetTitle: config["presetTitle"] as? String ?? "", paused: config["paused"] as? Bool ?? false, operationID: "legacy", target: "all", displayId: nil, updatedAt: ts)
+        }
+        changed()
     }
     func protocolSelfTests() {
+        let rootDir = FileManager.default.temporaryDirectory.appendingPathComponent("focuslab-selftest-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: rootDir) }
         let token = String(repeating: "test", count: 12)
-        let app = WallpaperDaemonDelegate(credentials: PairingStore(testTokens: ["http://localhost:5173": token]))
+        let mockDisp1 = ScreenTarget(id: "disp-1", name: "Built-in Retina", width: 3024, height: 1964, scale: 2.0, isMain: true, screen: nil)
+        let mockDisp2 = ScreenTarget(id: "disp-2", name: "Studio Display", width: 5120, height: 2880, scale: 2.0, isMain: false, screen: nil)
+        let mockDisp3 = ScreenTarget(id: "disp-3", name: "External 4K", width: 3840, height: 2160, scale: 2.0, isMain: false, screen: nil)
+        let plistURL = rootDir.appendingPathComponent("LaunchAgents/cv.focuslab.wallpaper-helper.plist")
+        let appExec = "/Applications/FocusLab 壁纸小助手.app/Contents/MacOS/FocusLabHelper"
+        let baseDir = rootDir.appendingPathComponent("AppSupport", isDirectory: true)
+
+        let app = WallpaperDaemonDelegate(
+            credentials: PairingStore(testTokens: ["http://localhost:5173": token]),
+            baseDir: baseDir,
+            launchAgent: LaunchAgentManager(plistURL: plistURL, executablePath: appExec),
+            testMode: true,
+            mockScreens: [mockDisp1]
+        )
         let raw = "GET /status HTTP/1.1\r\nHost: 127.0.0.1:47321\r\nX-FocusLab-Protocol: 1.0\r\nAuthorization: Bearer \(token)"
         let native = try! HTTPRequest.parse(Data(raw.utf8))
         if case .receive = app.gate(native) {} else { preconditionFailure("Native valid bearer rejected") }
         let response = app.finish(native, operation: nil, body: Data(), file: nil)
         precondition(response.status == 200 && response.error == nil)
-        precondition((response.data as? [String: Any])?["paired"] as? Bool == true)
+        let statusData = response.data as? [String: Any]
+        precondition(statusData?["paired"] as? Bool == true)
+        precondition(statusData?["version"] as? String == "1.1.0")
+        precondition(statusData?["protocol"] as? String == "1.0")
+        precondition(statusData?["launchAtLogin"] as? Bool == false)
+        precondition(statusData?["launchAtLoginSupported"] as? Bool == true)
+        precondition(statusData?["launchAtLoginBlockedReason"] is NSNull)
         let optionalHeader = raw.replacingOccurrences(of: "\r\nX-FocusLab-Protocol: 1.0", with: "")
         let withoutProtocol = try! HTTPRequest.parse(Data(optionalHeader.utf8))
         if case .receive = app.gate(withoutProtocol) {} else { preconditionFailure("Optional protocol header rejected") }
@@ -934,7 +1380,7 @@ final class WallpaperDaemonDelegate: NSObject, NSApplicationDelegate {
 
         // One-click pairing: approval is polled without a bearer, and the token
         // is returned exactly once. A second poll cannot recover it.
-        let pairingApp = WallpaperDaemonDelegate(credentials: PairingStore(testTokens: [:]))
+        let pairingApp = WallpaperDaemonDelegate(credentials: PairingStore(testTokens: [:]), baseDir: rootDir.appendingPathComponent("PairApp", isDirectory: true), launchAgent: LaunchAgentManager(plistURL: plistURL, executablePath: appExec), testMode: true, mockScreens: [mockDisp1])
         let pairing = PairingChallenge(origin: "http://localhost:5173"); pairing.status = "approved"; pairing.token = String(repeating: "p", count: 64); pairingApp.challenge = pairing
         let statusRequest = HTTPRequest(method: "GET", path: "/pair/status/\(pairing.id)", query: [:], headers: ["origin": pairing.origin], length: 0)
         let first = try! pairingApp.pairingStatus(statusRequest)
@@ -944,7 +1390,7 @@ final class WallpaperDaemonDelegate: NSObject, NSApplicationDelegate {
 
         // Repeated requests from the same origin reuse the active challenge;
         // a different origin remains the only case that is rejected as busy.
-        let pendingApp = WallpaperDaemonDelegate(credentials: PairingStore(testTokens: [:]))
+        let pendingApp = WallpaperDaemonDelegate(credentials: PairingStore(testTokens: [:]), baseDir: rootDir.appendingPathComponent("PendingApp", isDirectory: true), launchAgent: LaunchAgentManager(plistURL: plistURL, executablePath: appExec), testMode: true, mockScreens: [mockDisp1])
         let pending = PairingChallenge(origin: "https://focuslab.cv")
         pendingApp.challenge = pending
         let repeatedRequest = HTTPRequest(method: "POST", path: "/pair/request", query: [:], headers: ["origin": pending.origin], length: 2)
@@ -961,7 +1407,7 @@ final class WallpaperDaemonDelegate: NSObject, NSApplicationDelegate {
         } catch { preconditionFailure("Different-origin pairing returned unexpected error") }
 
         // Private file persistence is atomic and leaves no world/group access.
-        let testDir = FileManager.default.temporaryDirectory.appendingPathComponent("focuslab-pairing-\(UUID().uuidString)")
+        let testDir = rootDir.appendingPathComponent("PairingFileTest", isDirectory: true)
         let testFile = testDir.appendingPathComponent("pairing.json")
         let fileStore = PairingStore(testTokens: nil, fileURL: testFile)
         try! fileStore.save("persisted-token", origin: "http://localhost:5173")
@@ -971,7 +1417,331 @@ final class WallpaperDaemonDelegate: NSObject, NSApplicationDelegate {
         let restored = PairingStore(testTokens: nil, fileURL: testFile)
         precondition(restored.token(for: "http://localhost:5173") == "persisted-token")
         try! restored.revokeAll(); precondition(restored.token(for: "http://localhost:5173") == nil && !FileManager.default.fileExists(atPath: testFile.path))
-        try? FileManager.default.removeItem(at: testDir)
+
+        // === v1.1 LaunchAgent & /settings/launch-at-login tests ===
+        func makeLaunchReq(body: String, origin: String = "http://localhost:5173", auth: String? = "Bearer \(token)", proto: String = "1.0") throws -> HTTPRequest {
+            var headerLines = [
+                "POST /settings/launch-at-login HTTP/1.1",
+                "Host: 127.0.0.1:47321",
+                "Origin: \(origin)",
+                "X-FocusLab-Protocol: \(proto)",
+                "Content-Type: application/json",
+                "Content-Length: \(body.utf8.count)",
+            ]
+            if let auth { headerLines.append("Authorization: \(auth)") }
+            return try HTTPRequest.parse(Data(headerLines.joined(separator: "\r\n").utf8))
+        }
+        // Auth & security checks: missing token 401, wrong token 401, bad origin 403, protocol 2.0 -> 426, bad JSON 400, non-bool 400
+        let missingAuthReq = try! makeLaunchReq(body: "{\"enabled\":true}", auth: nil)
+        if case .reply(let r) = app.gate(missingAuthReq) { precondition(r.status == 401 && r.error?.code == "unauthorized") } else { preconditionFailure("Missing auth accepted on launch-at-login") }
+        let wrongAuthReq = try! makeLaunchReq(body: "{\"enabled\":true}", auth: "Bearer badtoken")
+        if case .reply(let r) = app.gate(wrongAuthReq) { precondition(r.status == 401 && r.error?.code == "unauthorized") } else { preconditionFailure("Wrong auth accepted on launch-at-login") }
+        do { _ = try makeLaunchReq(body: "{\"enabled\":true}", origin: "https://evil.example"); preconditionFailure("Malicious origin accepted") }
+        catch let f as HelperFailure { precondition(f.status == 403 && f.code == "origin_forbidden") }
+        catch { preconditionFailure("Unexpected origin error") }
+        let badProtoReq = try! makeLaunchReq(body: "{\"enabled\":true}", proto: "2.0")
+        if case .reply(let r) = app.gate(badProtoReq) { precondition(r.status == 426 && r.error?.code == "protocol_version_unsupported") } else { preconditionFailure("Protocol 2.0 accepted on launch-at-login") }
+        let badJsonReq = try! makeLaunchReq(body: "{not-json")
+        if case .receive = app.gate(badJsonReq) {} else { preconditionFailure("Gate rejected valid auth before JSON parse") }
+        let badJsonReply = app.finish(badJsonReq, operation: nil, body: Data("{not-json".utf8), file: nil)
+        precondition(badJsonReply.status == 400 && badJsonReply.error?.code == "invalid_state")
+        let nonBoolReq = try! makeLaunchReq(body: "{\"enabled\":1}")
+        let nonBoolReply = app.finish(nonBoolReq, operation: nil, body: Data("{\"enabled\":1}".utf8), file: nil)
+        precondition(nonBoolReply.status == 400 && nonBoolReply.error?.code == "invalid_state")
+
+        // Valid enable -> writes plist with exact keys & 0644 permissions -> read back -> disable removes plist
+        let enableBody = "{\"enabled\":true}"
+        let enableReq = try! makeLaunchReq(body: enableBody)
+        if case .receive = app.gate(enableReq) {} else { preconditionFailure("Valid launch-at-login enable rejected at gate") }
+        let enableReply = app.finish(enableReq, operation: nil, body: Data(enableBody.utf8), file: nil)
+        precondition(enableReply.status == 200 && enableReply.error == nil)
+        precondition((enableReply.data as? [String: Any])?["launchAtLogin"] as? Bool == true)
+        precondition(FileManager.default.fileExists(atPath: plistURL.path))
+        let plistMode = (try? FileManager.default.attributesOfItem(atPath: plistURL.path)[.posixPermissions] as? NSNumber)?.uint16Value
+        precondition(plistMode == 0o644)
+        let plistData = try! Data(contentsOf: plistURL)
+        let plistDict = try! PropertyListSerialization.propertyList(from: plistData, options: [], format: nil) as! [String: Any]
+        precondition(plistDict["Label"] as? String == "cv.focuslab.wallpaper-helper")
+        precondition(plistDict["RunAtLoad"] as? Bool == true)
+        precondition(plistDict["KeepAlive"] as? Bool == false)
+        precondition(plistDict["LimitLoadToSessionType"] as? String == "Aqua")
+        precondition(plistDict["ProgramArguments"] as? [String] == [appExec])
+
+        let disableBody = "{\"enabled\":false}"
+        let disableReq = try! makeLaunchReq(body: disableBody)
+        let disableReply = app.finish(disableReq, operation: nil, body: Data(disableBody.utf8), file: nil)
+        precondition(disableReply.status == 200 && disableReply.error == nil)
+        precondition((disableReply.data as? [String: Any])?["launchAtLogin"] as? Bool == false)
+        precondition(!FileManager.default.fileExists(atPath: plistURL.path))
+
+        // AppTranslocation protection: refuses plist write & returns 409 app_translocated
+        let translocatedPlist = rootDir.appendingPathComponent("TranslocatedLaunchAgents/cv.focuslab.wallpaper-helper.plist")
+        let translocatedExec = "/private/var/folders/xx/T/AppTranslocation/11111111-2222-3333-4444-555555555555/d/FocusLab 壁纸小助手.app/Contents/MacOS/FocusLabHelper"
+        let translocatedApp = WallpaperDaemonDelegate(
+            credentials: PairingStore(testTokens: ["http://localhost:5173": token]),
+            baseDir: rootDir.appendingPathComponent("TranslocatedApp", isDirectory: true),
+            launchAgent: LaunchAgentManager(plistURL: translocatedPlist, executablePath: translocatedExec),
+            testMode: true,
+            mockScreens: [mockDisp1]
+        )
+        let transStatus = translocatedApp.status(origin: "http://localhost:5173")
+        precondition(transStatus["launchAtLoginSupported"] as? Bool == true)
+        precondition(transStatus["launchAtLoginBlockedReason"] as? String == "app_translocated")
+        precondition(transStatus["launchAtLogin"] as? Bool == false)
+        let transEnableReply = translocatedApp.finish(enableReq, operation: nil, body: Data(enableBody.utf8), file: nil)
+        precondition(transEnableReply.status == 409 && transEnableReply.error?.code == "app_translocated")
+        precondition(!FileManager.default.fileExists(atPath: translocatedPlist.path))
+
+        // === v1.1 Persistent live wallpaper + Auto-Resume + Media Prune + Stop/Static + Corrupt MP4 ===
+        let persistBase = rootDir.appendingPathComponent("PersistTest", isDirectory: true)
+        let mediaDir = privateDir("helper-media", baseDir: persistBase)
+        let activeOpId = UUID().uuidString
+        let activeVideoURL = mediaDir.appendingPathComponent("\(activeOpId).mp4")
+        let activeFallbackURL = mediaDir.appendingPathComponent("\(UUID().uuidString).png")
+        try! createSyntheticH264MP4(at: activeVideoURL, width: 1920, height: 1080)
+        try! Data([137, 80, 78, 71, 13, 10, 26, 10]).write(to: activeFallbackURL)
+        precondition(isRestorableLiveVideo(activeVideoURL.path), "Synthetic H.264 MP4 should be restorable")
+
+        // 1. Live wallpaper persisted atomically (0700 dir / 0600 file), survives quit, auto-resumes on launch
+        let liveInstance1 = WallpaperDaemonDelegate(
+            credentials: PairingStore(testTokens: ["http://localhost:5173": token]),
+            baseDir: persistBase,
+            launchAgent: LaunchAgentManager(plistURL: plistURL, executablePath: appExec),
+            testMode: true,
+            mockScreens: [mockDisp1]
+        )
+        let liveReq = HTTPRequest(method: "POST", path: "/wallpaper/live", query: ["target": "all", "resolution": "1080p", "presetTitle": "Aurora Silk"], headers: ["origin": "http://localhost:5173", "idempotency-key": "live-persist-1"], length: 100)
+        let liveOp = Operation(kind: "live", request: liveReq, topology: liveInstance1.topologyRevision, target: "all")
+        liveInstance1.operations[liveOp.id] = liveOp
+        liveInstance1.applyMockLiveSlots(liveOp, screens: [mockDisp1], videoURL: activeVideoURL)
+        liveInstance1.assignments[mockDisp1.id]?.fallbackPath = activeFallbackURL.path
+        liveInstance1.allDisplaysLive?.fallbackPath = activeFallbackURL.path
+        liveInstance1.changed()
+
+        let modelFile = persistBase.appendingPathComponent("helper-model-v1.json")
+        precondition(FileManager.default.fileExists(atPath: modelFile.path))
+        let modelDirMode = (try? FileManager.default.attributesOfItem(atPath: persistBase.path)[.posixPermissions] as? NSNumber)?.uint16Value
+        let modelFileMode = (try? FileManager.default.attributesOfItem(atPath: modelFile.path)[.posixPermissions] as? NSNumber)?.uint16Value
+        precondition(modelDirMode == 0o700 && modelFileMode == 0o600)
+
+        // 2. Media pruning never deletes active video or fallbackPath referenced in helper-model-v1.json
+        var staleFiles: [URL] = []
+        for idx in 0..<5 {
+            let stale = mediaDir.appendingPathComponent("\(UUID().uuidString).mp4")
+            try! Data("stale-\(idx)".utf8).write(to: stale)
+            let past = Date(timeIntervalSinceNow: TimeInterval(-3600 * (idx + 1)))
+            try? FileManager.default.setAttributes([.modificationDate: past], ofItemAtPath: stale.path)
+            staleFiles.append(stale)
+        }
+        liveInstance1.pruneMedia()
+        precondition(FileManager.default.fileExists(atPath: activeVideoURL.path), "pruneMedia deleted active live video")
+        precondition(FileManager.default.fileExists(atPath: activeFallbackURL.path), "pruneMedia deleted active fallback image")
+        let remainingStale = staleFiles.filter { FileManager.default.fileExists(atPath: $0.path) }
+        precondition(remainingStale.count == 2, "pruneMedia should retain only 2 recent unreferenced files")
+
+        // Simulate process quit: releases slots but MUST NOT clear helper-model-v1.json
+        liveInstance1.applicationWillTerminate(Notification(name: NSApplication.willTerminateNotification))
+        precondition(liveInstance1.slots.isEmpty)
+        precondition(FileManager.default.fileExists(atPath: modelFile.path))
+
+        // Fresh launch auto-resumes running/live
+        let liveInstance2 = WallpaperDaemonDelegate(
+            credentials: PairingStore(testTokens: ["http://localhost:5173": token]),
+            baseDir: persistBase,
+            launchAgent: LaunchAgentManager(plistURL: plistURL, executablePath: appExec),
+            testMode: true,
+            mockScreens: [mockDisp1]
+        )
+        liveInstance2.restoreModel(skipRestore: false)
+        let resumedStatus = liveInstance2.status(origin: "http://localhost:5173")
+        precondition(resumedStatus["state"] as? String == "running")
+        let resumedDisplays = resumedStatus["displays"] as? [[String: Any]]
+        precondition(resumedDisplays?.first?["mode"] as? String == "live")
+        precondition(resumedDisplays?.first?["state"] as? String == "running")
+        precondition(resumedDisplays?.first?["presetTitle"] as? String == "Aurora Silk")
+        precondition(resumedDisplays?.first?["resolution"] as? String == "1080p")
+
+        // --no-restore diagnostic switch skips auto-resume
+        let noRestoreInstance = WallpaperDaemonDelegate(
+            credentials: PairingStore(testTokens: ["http://localhost:5173": token]),
+            baseDir: persistBase,
+            launchAgent: LaunchAgentManager(plistURL: plistURL, executablePath: appExec),
+            testMode: true,
+            mockScreens: [mockDisp1]
+        )
+        noRestoreInstance.restoreModel(skipRestore: true)
+        precondition(noRestoreInstance.status(origin: "http://localhost:5173")["state"] as? String == "idle")
+
+        // Topology change with target == "all": mounts on all currently connected displays
+        let topoAllInstance = WallpaperDaemonDelegate(
+            credentials: PairingStore(testTokens: ["http://localhost:5173": token]),
+            baseDir: persistBase,
+            launchAgent: LaunchAgentManager(plistURL: plistURL, executablePath: appExec),
+            testMode: true,
+            mockScreens: [mockDisp2, mockDisp3]
+        )
+        topoAllInstance.restoreModel(skipRestore: false)
+        let topoStatus = topoAllInstance.status(origin: "http://localhost:5173")
+        precondition(topoStatus["state"] as? String == "running")
+        let topoDisplays = topoStatus["displays"] as? [[String: Any]] ?? []
+        precondition(topoDisplays.count == 2 && topoDisplays.allSatisfy { $0["state"] as? String == "running" && $0["mode"] as? String == "live" })
+
+        // Single-display live intent preserved when display is temporarily disconnected
+        let singleBase = rootDir.appendingPathComponent("SingleDisplayTest", isDirectory: true)
+        let singleInstance1 = WallpaperDaemonDelegate(
+            credentials: PairingStore(testTokens: ["http://localhost:5173": token]),
+            baseDir: singleBase,
+            launchAgent: LaunchAgentManager(plistURL: plistURL, executablePath: appExec),
+            testMode: true,
+            mockScreens: [mockDisp1, mockDisp2]
+        )
+        let singleReq = HTTPRequest(method: "POST", path: "/wallpaper/live", query: ["target": "disp-2", "resolution": "1080p", "presetTitle": "Studio Only"], headers: ["origin": "http://localhost:5173", "idempotency-key": "single-disp-1"], length: 100)
+        let singleOp = Operation(kind: "live", request: singleReq, topology: singleInstance1.topologyRevision, target: "disp-2")
+        singleInstance1.operations[singleOp.id] = singleOp
+        singleInstance1.applyMockLiveSlots(singleOp, screens: [mockDisp2], videoURL: activeVideoURL)
+        let singleInstance2 = WallpaperDaemonDelegate(
+            credentials: PairingStore(testTokens: ["http://localhost:5173": token]),
+            baseDir: singleBase,
+            launchAgent: LaunchAgentManager(plistURL: plistURL, executablePath: appExec),
+            testMode: true,
+            mockScreens: [mockDisp1]
+        )
+        singleInstance2.restoreModel(skipRestore: false)
+        precondition(singleInstance2.status(origin: "http://localhost:5173")["state"] as? String == "idle")
+        precondition(singleInstance2.assignments["disp-2"]?.mode == "live", "Disconnected display record must not be deleted")
+
+        // 3. Explicit stop clears auto-resume intent -> fresh launch stays idle
+        try! liveInstance2.control("stop", target: "all")
+        let afterStopInstance = WallpaperDaemonDelegate(
+            credentials: PairingStore(testTokens: ["http://localhost:5173": token]),
+            baseDir: persistBase,
+            launchAgent: LaunchAgentManager(plistURL: plistURL, executablePath: appExec),
+            testMode: true,
+            mockScreens: [mockDisp1]
+        )
+        afterStopInstance.restoreModel(skipRestore: false)
+        precondition(afterStopInstance.status(origin: "http://localhost:5173")["state"] as? String == "idle")
+
+        // 4. Setting static wallpaper clears auto-resume intent -> fresh launch stays idle
+        let staticBase = rootDir.appendingPathComponent("StaticClearTest", isDirectory: true)
+        let staticInst1 = WallpaperDaemonDelegate(
+            credentials: PairingStore(testTokens: ["http://localhost:5173": token]),
+            baseDir: staticBase,
+            launchAgent: LaunchAgentManager(plistURL: plistURL, executablePath: appExec),
+            testMode: true,
+            mockScreens: [mockDisp1]
+        )
+        let liveOp2 = Operation(kind: "live", request: liveReq, topology: staticInst1.topologyRevision, target: "all")
+        staticInst1.operations[liveOp2.id] = liveOp2
+        staticInst1.applyMockLiveSlots(liveOp2, screens: [mockDisp1], videoURL: activeVideoURL)
+        staticInst1.allDisplaysLive = nil
+        staticInst1.slots.removeValue(forKey: mockDisp1.id)?.tearDown()
+        staticInst1.assignments[mockDisp1.id] = Assignment(mode: "static", path: activeFallbackURL.path, resolution: "4k", presetTitle: "Static Frame", paused: false, operationID: "static-1", target: "all", displayId: mockDisp1.id, updatedAt: now())
+        staticInst1.changed()
+        let staticInst2 = WallpaperDaemonDelegate(
+            credentials: PairingStore(testTokens: ["http://localhost:5173": token]),
+            baseDir: staticBase,
+            launchAgent: LaunchAgentManager(plistURL: plistURL, executablePath: appExec),
+            testMode: true,
+            mockScreens: [mockDisp1]
+        )
+        staticInst2.restoreModel(skipRestore: false)
+        precondition(staticInst2.status(origin: "http://localhost:5173")["state"] as? String == "idle")
+
+        // 5. Missing and corrupt .mp4 safely degrade to idle without crashing
+        let missingBase = rootDir.appendingPathComponent("MissingMediaTest", isDirectory: true)
+        let missingModel = SavedModel(
+            revision: 1,
+            assignments: [mockDisp1.id: Assignment(mode: "live", path: rootDir.appendingPathComponent("does-not-exist.mp4").path, resolution: "1080p", presetTitle: "Ghost", paused: false, operationID: "ghost-1", target: "all", displayId: mockDisp1.id, updatedAt: now())],
+            allDisplaysLive: Assignment(mode: "live", path: rootDir.appendingPathComponent("does-not-exist.mp4").path, resolution: "1080p", presetTitle: "Ghost", paused: false, operationID: "ghost-1", target: "all", displayId: nil, updatedAt: now())
+        )
+        try! writeAtomicFile(try! JSONEncoder().encode(missingModel), to: missingBase.appendingPathComponent("helper-model-v1.json"))
+        let missingInst = WallpaperDaemonDelegate(
+            credentials: PairingStore(testTokens: ["http://localhost:5173": token]),
+            baseDir: missingBase,
+            launchAgent: LaunchAgentManager(plistURL: plistURL, executablePath: appExec),
+            testMode: true,
+            mockScreens: [mockDisp1]
+        )
+        missingInst.restoreModel(skipRestore: false)
+        precondition(missingInst.status(origin: "http://localhost:5173")["state"] as? String == "idle")
+        precondition(missingInst.assignments.isEmpty && missingInst.allDisplaysLive == nil)
+
+        let corruptVideo = rootDir.appendingPathComponent("corrupt.mp4")
+        try! Data([0, 0, 0, 24] + Array("ftypisom".utf8) + Array(repeating: UInt8(0), count: 32)).write(to: corruptVideo)
+        let corruptBase = rootDir.appendingPathComponent("CorruptMediaTest", isDirectory: true)
+        let corruptModel = SavedModel(
+            revision: 1,
+            assignments: [mockDisp1.id: Assignment(mode: "live", path: corruptVideo.path, resolution: "1080p", presetTitle: "Corrupt", paused: false, operationID: "corrupt-1", target: "all", displayId: mockDisp1.id, updatedAt: now())],
+            allDisplaysLive: Assignment(mode: "live", path: corruptVideo.path, resolution: "1080p", presetTitle: "Corrupt", paused: false, operationID: "corrupt-1", target: "all", displayId: nil, updatedAt: now())
+        )
+        try! writeAtomicFile(try! JSONEncoder().encode(corruptModel), to: corruptBase.appendingPathComponent("helper-model-v1.json"))
+        let corruptInst = WallpaperDaemonDelegate(
+            credentials: PairingStore(testTokens: ["http://localhost:5173": token]),
+            baseDir: corruptBase,
+            launchAgent: LaunchAgentManager(plistURL: plistURL, executablePath: appExec),
+            testMode: true,
+            mockScreens: [mockDisp1]
+        )
+        corruptInst.restoreModel(skipRestore: false)
+        precondition(corruptInst.status(origin: "http://localhost:5173")["state"] as? String == "idle")
+        precondition(corruptInst.assignments.isEmpty && corruptInst.allDisplaysLive == nil)
+    }
+}
+
+func isRestorableLiveVideo(_ path: String) -> Bool {
+    guard !path.isEmpty, FileManager.default.fileExists(atPath: path) else { return false }
+    let url = URL(fileURLWithPath: path)
+    guard let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey]),
+          values.isRegularFile == true, values.isSymbolicLink != true,
+          let handle = try? FileHandle(forReadingFrom: url) else { return false }
+    defer { try? handle.close() }
+    guard let header = try? handle.read(upToCount: 12), header.count == 12,
+          header.subdata(in: 4..<8) == Data("ftyp".utf8) else { return false }
+    let asset = AVURLAsset(url: url)
+    guard asset.isPlayable, !asset.tracks(withMediaType: .video).isEmpty else { return false }
+    let duration = CMTimeGetSeconds(asset.duration)
+    return duration.isFinite && duration > 0
+}
+
+func createSyntheticH264MP4(at url: URL, width: Int, height: Int) throws {
+    try? FileManager.default.removeItem(at: url)
+    let writer = try AVAssetWriter(outputURL: url, fileType: .mp4)
+    let settings: [String: Any] = [
+        AVVideoCodecKey: AVVideoCodecType.h264,
+        AVVideoWidthKey: width,
+        AVVideoHeightKey: height,
+    ]
+    let input = AVAssetWriterInput(mediaType: .video, outputSettings: settings)
+    input.expectsMediaDataInRealTime = false
+    let attrs: [String: Any] = [
+        kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
+        kCVPixelBufferWidthKey as String: width,
+        kCVPixelBufferHeightKey as String: height,
+    ]
+    let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input, sourcePixelBufferAttributes: attrs)
+    writer.add(input)
+    guard writer.startWriting() else { throw writer.error ?? HelperFailure(code: "helper_error", message: "Could not start synthetic MP4 writer.", status: 500) }
+    writer.startSession(atSourceTime: .zero)
+    for frame in 0..<2 {
+        while !input.isReadyForMoreMediaData { Thread.sleep(forTimeInterval: 0.005) }
+        var pb: CVPixelBuffer?
+        CVPixelBufferCreate(kCFAllocatorDefault, width, height, kCVPixelFormatType_32BGRA, nil, &pb)
+        if let pixelBuffer = pb {
+            CVPixelBufferLockBaseAddress(pixelBuffer, [])
+            if let base = CVPixelBufferGetBaseAddress(pixelBuffer) {
+                memset(base, frame == 0 ? 32 : 64, CVPixelBufferGetBytesPerRow(pixelBuffer) * height)
+            }
+            CVPixelBufferUnlockBaseAddress(pixelBuffer, [])
+            adaptor.append(pixelBuffer, withPresentationTime: CMTime(value: CMTimeValue(frame), timescale: 30))
+        }
+    }
+    input.markAsFinished()
+    let sem = DispatchSemaphore(value: 0)
+    writer.finishWriting { sem.signal() }
+    _ = sem.wait(timeout: .now() + 10)
+    guard writer.status == .completed else {
+        throw writer.error ?? HelperFailure(code: "helper_error", message: "Synthetic MP4 writer failed.", status: 500)
     }
 }
 
@@ -990,13 +1760,14 @@ func pngResolution(_ url: URL) -> String {
     guard let source = CGImageSourceCreateWithURL(url as CFURL, nil), let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any] else { return "4k" }
     return properties[kCGImagePropertyPixelWidth] as? Int == 1920 ? "1080p" : "4k"
 }
-func validateVideo(_ url: URL, resolution: String) throws {
+func validateVideo(_ url: URL, resolution: String, tempDir: URL? = nil) throws {
     let handle = try FileHandle(forReadingFrom: url); defer { try? handle.close() }
     let header = try handle.read(upToCount: 12) ?? Data()
     guard header.count == 12, header.subdata(in: 4..<8) == Data("ftyp".utf8) else { throw HelperFailure(code: "invalid_media", message: "Expected an MP4 container.", status: 415) }
     // AVFoundation uses the extension as a format hint; a valid MP4 uploaded as .part
     // otherwise reports zero tracks. A private hard link preserves atomic upload staging.
-    let validationURL = url.pathExtension.lowercased() == "mp4" ? url : privateDir("incoming").appendingPathComponent("\(UUID().uuidString).mp4")
+    let aliasDir = tempDir ?? url.deletingLastPathComponent()
+    let validationURL = url.pathExtension.lowercased() == "mp4" ? url : aliasDir.appendingPathComponent("\(UUID().uuidString).mp4")
     if validationURL != url { try FileManager.default.linkItem(at: url, to: validationURL) }
     defer { if validationURL != url { try? FileManager.default.removeItem(at: validationURL) } }
     let asset = AVURLAsset(url: validationURL)
@@ -1033,40 +1804,57 @@ func selfTest() {
     precondition((try? HTTPRequest.parse(Data(valid.utf8))) != nil)
     for invalid in [valid + "\r\nHost: evil.test", valid.replacingOccurrences(of: "127.0.0.1:47321", with: "localhost:47321"), valid + "\r\nTransfer-Encoding: chunked", valid + "\r\nContent-Length: -1"] { precondition((try? HTTPRequest.parse(Data(invalid.utf8))) == nil) }
     for origin in ["null", "https://unknown.example"] { precondition((try? HTTPRequest.parse(Data((valid.replacingOccurrences(of: "https://focuslab.cv", with: origin)).utf8))) == nil) }
-    WallpaperDaemonDelegate().protocolSelfTests()
+    let isolatedBase = FileManager.default.temporaryDirectory.appendingPathComponent("focuslab-self-driver-\(UUID().uuidString)", isDirectory: true)
+    defer { try? FileManager.default.removeItem(at: isolatedBase) }
+    WallpaperDaemonDelegate(credentials: PairingStore(testTokens: [:]), baseDir: isolatedBase, testMode: true).protocolSelfTests()
     selfTestVideoFixtures()
-    printJSON(["ok": true, "tests": "exact origins/host, native valid/wrong/missing bearer, origin-bound tokens, wake-only URI, HTTP framing, same-origin pair/request reuse, cross-origin 409 busy, once-only pairing token and private-file revoke, sleep/session cannot change manual playback, .part H.264 validation and alias cleanup"])
+    printJSON(["ok": true, "version": helperVersion, "protocol": helperProtocol, "tests": "exact origins/host, native valid/wrong/missing bearer, origin-bound tokens, wake-only URI, HTTP framing, same-origin pair/request reuse, cross-origin 409 busy, once-only pairing token and private-file revoke, sleep/session cannot change manual playback, persistent live auto-resume after quit, topology change (all & single display), --no-restore, media prune protection, stop/static clears auto-resume, missing/corrupt mp4 safe idle fallback, LaunchAgent plist CRUD & AppTranslocation 409 guard, /settings/launch-at-login auth/validation, .part H.264 validation and alias cleanup"])
 }
 
 func selfTestVideoFixtures() {
+    let incoming = FileManager.default.temporaryDirectory.resolvingSymlinksInPath().appendingPathComponent("focuslab-part-test-\(UUID().uuidString)", isDirectory: true)
+    try? FileManager.default.createDirectory(at: incoming, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+    defer { try? FileManager.default.removeItem(at: incoming) }
+
     let fixtureDir = URL(fileURLWithPath: FileManager.default.currentDirectoryPath).appendingPathComponent(".studio-runtime/phase2-mac", isDirectory: true)
     let fixtures: [(String, String)] = [("1080p.mp4", "1080p"), ("4k.mp4", "4k")]
-    guard fixtures.allSatisfy({ FileManager.default.fileExists(atPath: fixtureDir.appendingPathComponent($0.0).path) }) else {
-        return
-    }
-    let incoming = privateDir("incoming")
-    for (filename, resolution) in fixtures {
-        let part = incoming.appendingPathComponent("self-test-\(UUID().uuidString).part")
-        let before = Set((try? FileManager.default.contentsOfDirectory(at: incoming, includingPropertiesForKeys: nil).map(\.path)) ?? [])
-        do {
-            try FileManager.default.copyItem(at: fixtureDir.appendingPathComponent(filename), to: part)
-            try validateVideo(part, resolution: resolution)
-            let after = Set((try? FileManager.default.contentsOfDirectory(at: incoming, includingPropertiesForKeys: nil).map(\.path)) ?? [])
-            precondition(after.subtracting(before).subtracting([part.path]).isEmpty, "valid .part alias leaked")
-        } catch {
-            preconditionFailure("fixture \(filename) failed validation: \(error)")
+    if fixtures.allSatisfy({ FileManager.default.fileExists(atPath: fixtureDir.appendingPathComponent($0.0).path) }) {
+        for (filename, resolution) in fixtures {
+            let part = incoming.appendingPathComponent("self-test-\(UUID().uuidString).part")
+            let before = Set((try? FileManager.default.contentsOfDirectory(at: incoming, includingPropertiesForKeys: nil).map(\.lastPathComponent)) ?? [])
+            do {
+                try FileManager.default.copyItem(at: fixtureDir.appendingPathComponent(filename), to: part)
+                try validateVideo(part, resolution: resolution, tempDir: incoming)
+                let after = Set((try? FileManager.default.contentsOfDirectory(at: incoming, includingPropertiesForKeys: nil).map(\.lastPathComponent)) ?? [])
+                precondition(after.subtracting(before).subtracting([part.lastPathComponent]).isEmpty, "valid .part alias leaked")
+            } catch {
+                preconditionFailure("fixture \(filename) failed validation: \(error)")
+            }
+            try? FileManager.default.removeItem(at: part)
         }
+    } else {
+        // Always exercise .part H.264 validation & alias cleanup with a synthetic 1080p H.264 MP4 in temp dir.
+        let syntheticMP4 = incoming.appendingPathComponent("synthetic-1080p.mp4")
+        let part = incoming.appendingPathComponent("self-test-\(UUID().uuidString).part")
+        try! createSyntheticH264MP4(at: syntheticMP4, width: 1920, height: 1080)
+        try! FileManager.default.copyItem(at: syntheticMP4, to: part)
+        let before = Set((try? FileManager.default.contentsOfDirectory(at: incoming, includingPropertiesForKeys: nil).map(\.lastPathComponent)) ?? [])
+        try! validateVideo(part, resolution: "1080p", tempDir: incoming)
+        let after = Set((try? FileManager.default.contentsOfDirectory(at: incoming, includingPropertiesForKeys: nil).map(\.lastPathComponent)) ?? [])
+        precondition(after.subtracting(before).isEmpty, "valid synthetic .part alias leaked")
         try? FileManager.default.removeItem(at: part)
+        try? FileManager.default.removeItem(at: syntheticMP4)
     }
+
     let invalid = incoming.appendingPathComponent("self-test-\(UUID().uuidString).part")
-    let beforeInvalid = Set((try? FileManager.default.contentsOfDirectory(at: incoming, includingPropertiesForKeys: nil).map(\.path)) ?? [])
+    let beforeInvalid = Set((try? FileManager.default.contentsOfDirectory(at: incoming, includingPropertiesForKeys: nil).map(\.lastPathComponent)) ?? [])
     // A plausible ftyp passes the magic gate, reaches AVFoundation, then fails decode.
     try? Data([0, 0, 0, 24] + Array("ftypisom".utf8) + Array(repeating: UInt8(0), count: 20)).write(to: invalid, options: .atomic)
-    do { try validateVideo(invalid, resolution: "1080p"); preconditionFailure("invalid .part media was accepted") }
+    do { try validateVideo(invalid, resolution: "1080p", tempDir: incoming); preconditionFailure("invalid .part media was accepted") }
     catch let failure as HelperFailure { precondition(failure.code == "invalid_media") }
     catch { preconditionFailure("invalid .part returned unexpected error: \(error)") }
-    let afterInvalid = Set((try? FileManager.default.contentsOfDirectory(at: incoming, includingPropertiesForKeys: nil).map(\.path)) ?? [])
-    precondition(afterInvalid.subtracting(beforeInvalid).subtracting([invalid.path]).isEmpty, "invalid .part alias leaked")
+    let afterInvalid = Set((try? FileManager.default.contentsOfDirectory(at: incoming, includingPropertiesForKeys: nil).map(\.lastPathComponent)) ?? [])
+    precondition(afterInvalid.subtracting(beforeInvalid).subtracting([invalid.lastPathComponent]).isEmpty, "invalid .part alias leaked")
     try? FileManager.default.removeItem(at: invalid)
 }
 

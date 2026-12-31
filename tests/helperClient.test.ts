@@ -162,3 +162,98 @@ test('an interrupted upload without a remote operation ID reports an unconfirmed
     signal: abort.signal, topologyRevision: 'fixture',
   }), (error: unknown) => error instanceof HelperClientError && error.code === 'cancellation_unconfirmed');
 });
+
+test('setLaunchAtLogin toggles v1.1.0 setting, updates cached status, and surfaces app_translocated 409', async () => {
+  const requests: Array<{ path: string; method: string; body: string | null; auth: string | null }> = [];
+  let blocked = false;
+  let enabled = false;
+  let rev = 1;
+  const client = new HelperClient({
+    storage: storage(),
+    fetch: async (url, init) => {
+      const path = new URL(String(url)).pathname;
+      const headers = new Headers(init?.headers);
+      const body = typeof init?.body === 'string' ? init.body : null;
+      requests.push({ path, method: init?.method ?? 'GET', body, auth: headers.get('Authorization') });
+      if (path === '/settings/launch-at-login') {
+        if (blocked) {
+          return response({
+            ok: false,
+            requestId: 'req-trans',
+            error: { code: 'app_translocated', message: '请先将小助手拖到「应用程序」后再开启开机自启。', retryable: false },
+          }, 409);
+        }
+        const parsed = JSON.parse(body || '{}') as { enabled?: boolean };
+        enabled = Boolean(parsed.enabled);
+        rev += 1;
+        return response({
+          ok: true,
+          requestId: `req-lat-${rev}`,
+          data: {
+            protocol: '1.0',
+            version: '1.1.0',
+            platform: 'darwin',
+            paired: true,
+            state: 'running',
+            stateRevision: rev,
+            displayTopologyRevision: 'topo-1',
+            updatedAt: new Date().toISOString(),
+            displays: [],
+            activeOperation: null,
+            launchAtLogin: enabled,
+            launchAtLoginSupported: true,
+            launchAtLoginBlockedReason: null,
+          },
+        });
+      }
+      throw new Error(`Unexpected path: ${path}`);
+    },
+  });
+  (client as unknown as { token: string | null }).token = 't'.repeat(48);
+
+  const on = await client.setLaunchAtLogin(true);
+  assert.equal(on.version, '1.1.0');
+  assert.equal(on.launchAtLogin, true);
+  assert.equal(on.launchAtLoginSupported, true);
+  assert.equal(on.launchAtLoginBlockedReason, null);
+  assert.equal(requests[0].path, '/settings/launch-at-login');
+  assert.equal(requests[0].method, 'POST');
+  assert.equal(requests[0].body, JSON.stringify({ enabled: true }));
+  assert.equal(requests[0].auth, `Bearer ${'t'.repeat(48)}`);
+
+  const off = await client.setLaunchAtLogin(false);
+  assert.equal(off.launchAtLogin, false);
+
+  blocked = true;
+  await assert.rejects(
+    client.setLaunchAtLogin(true),
+    (error: unknown) => error instanceof HelperClientError && error.code === 'app_translocated' && error.status === 409
+  );
+});
+
+test('legacy v1.0.0 status without launchAtLogin fields stays fully valid', async () => {
+  const client = new HelperClient({
+    storage: storage(),
+    fetch: async () => response({
+      ok: true,
+      requestId: 'r-legacy',
+      data: {
+        protocol: '1.0',
+        version: '1.0.0',
+        platform: 'darwin',
+        paired: true,
+        state: 'idle',
+        stateRevision: 2,
+        displayTopologyRevision: 'topo-legacy',
+        updatedAt: new Date().toISOString(),
+        displays: [],
+        activeOperation: null,
+      },
+    }),
+  });
+  (client as unknown as { token: string | null }).token = 't'.repeat(48);
+  const status = await client.status();
+  assert.equal(status.version, '1.0.0');
+  assert.equal(status.launchAtLoginSupported, undefined);
+  assert.equal(status.launchAtLogin, undefined);
+});

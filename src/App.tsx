@@ -43,6 +43,7 @@ import {
   UNSUPPORTED_MAC_STATUS,
   fetchMacWallpaperStatus,
   sendMacWallpaperControl,
+  setMacLaunchAtLogin,
   uploadMacLiveWallpaper,
   uploadMacStaticWallpaper,
   requestHelperPairing,
@@ -54,7 +55,7 @@ import {
   type MacWallpaperStatus,
 } from './utils/macosWallpaper';
 import { isolatesCanvasShortcuts } from './utils/shortcuts';
-import { HELPER_VERSION } from './helperProtocol';
+import { HELPER_VERSION, isHelperVersionStale } from './helperProtocol';
 import {
   deleteFavoriteRecipe,
   duplicateFavoriteRecipe,
@@ -177,6 +178,7 @@ export default function App() {
   const [isApplyingMacLive, setIsApplyingMacLive] = useState(false);
   const [macLiveStageText, setMacLiveStageText] = useState<string | null>(null);
   const [isControllingMac, setIsControllingMac] = useState(false);
+  const [isTogglingLaunchAtLogin, setIsTogglingLaunchAtLogin] = useState(false);
   const [isPairingHelper, setIsPairingHelper] = useState(false);
   const pairingAbortRef = useRef<AbortController | null>(null);
   const macLiveAbortRef = useRef<AbortController | null>(null);
@@ -192,14 +194,7 @@ export default function App() {
 
   const isExportBusy =
     isRecording || isCapturingPng || isApplyingMacStatic || isApplyingMacLive;
-  const helperVersionStale = Boolean(macosStatus.version && (() => {
-    const current = macosStatus.version.split('.').map(Number);
-    const latest = HELPER_VERSION.split('.').map(Number);
-    for (let index = 0; index < 3; index += 1) {
-      if ((current[index] || 0) !== latest[index]) return (current[index] || 0) < latest[index];
-    }
-    return false;
-  })());
+  const helperVersionStale = Boolean(isHelperVersionStale(macosStatus.version, HELPER_VERSION));
   const helperConnected = macosStatus.availability === 'available' && macosStatus.paired;
   const helperPlatformName = macosStatus.platform === 'win32' ? 'Windows' : 'macOS';
   const helperStateName = ({ idle: '空闲', running: '动态播放中', paused: '已暂停', uploading: '正在上传', applying: '正在应用', stopping: '正在停止', error: '需要处理错误' } as Record<string, string>)[macosStatus.state || 'idle'] || '状态待确认';
@@ -1470,6 +1465,29 @@ export default function App() {
     [isControllingMac, macosStatus.supported, displayTarget]
   );
 
+  const handleToggleLaunchAtLogin = useCallback(
+    async (enabled: boolean) => {
+      if (isTogglingLaunchAtLogin || !macosStatus.supported || !macosStatus.paired) return;
+      setIsTogglingLaunchAtLogin(true);
+      try {
+        const nextStatus = await setMacLaunchAtLogin(enabled);
+        setMacosStatus(nextStatus);
+        setExportStatus({
+          type: 'success',
+          text: enabled ? '已开启开机自动启动并续播壁纸' : '已关闭开机自动启动',
+        });
+      } catch (err) {
+        setExportStatus({
+          type: 'error',
+          text: err instanceof Error ? err.message : '更新开机自启设置失败',
+        });
+      } finally {
+        setIsTogglingLaunchAtLogin(false);
+      }
+    },
+    [isTogglingLaunchAtLogin, macosStatus.supported, macosStatus.paired]
+  );
+
   const handlePairHelper = useCallback(async () => {
     if (isPairingHelper) return;
     setIsPairingHelper(true);
@@ -1627,6 +1645,7 @@ export default function App() {
         isApplyingMacLive={isApplyingMacLive}
         macLiveStageText={macLiveStageText}
         isControllingMac={isControllingMac}
+        isTogglingLaunchAtLogin={isTogglingLaunchAtLogin}
         isPairingHelper={isPairingHelper}
         onToggleOpen={() => {
           setExportOpen((v) => {
@@ -1654,6 +1673,7 @@ export default function App() {
         onApplyMacLive={() => void handleApplyMacLive()}
         onCancelMacLive={handleCancelMacLive}
         onMacControl={(action) => void handleMacControl(action)}
+        onToggleLaunchAtLogin={(enabled) => void handleToggleLaunchAtLogin(enabled)}
         onPairHelper={() => void handlePairHelper()}
         onCancelPairHelper={handleCancelPairHelper}
         onWakeHelper={wakeHelper}

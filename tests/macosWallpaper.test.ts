@@ -14,6 +14,7 @@ import {
   UNSUPPORTED_MAC_STATUS,
   buildDisplayTargetOptions,
   getHelperDownloadUrl,
+  shouldShowLaunchAtLoginToggle,
   shouldShowMacWallpaperTab,
   type MacDisplayInfo,
   type MacWallpaperStatus,
@@ -156,4 +157,29 @@ test('helper download environment overrides remain supported', () => {
     getHelperDownloadUrl('darwin', { VITE_HELPER_MAC_URL: '  ' }),
     '/downloads/FocusLab-Wallpaper-Helper-macOS.zip',
   );
+});
+
+test('launch-at-login toggle is shown only for connected helpers declaring launchAtLoginSupported', () => {
+  const baseConnected: MacWallpaperStatus = {
+    supported: true,
+    platform: 'darwin',
+    version: '1.1.0',
+    availability: 'available',
+    paired: true,
+    displays: [],
+    live: null,
+  };
+
+  // Legacy v1.0.0 helper or Windows helper omitting launchAtLoginSupported hides the toggle
+  assert.equal(shouldShowLaunchAtLoginToggle({ ...baseConnected, version: '1.0.0' }), false);
+  assert.equal(shouldShowLaunchAtLoginToggle({ ...baseConnected, platform: 'win32', version: '1.0.0' }), false);
+  assert.equal(shouldShowLaunchAtLoginToggle({ ...baseConnected, launchAtLoginSupported: false }), false);
+
+  // Unpaired / unavailable helper hides the toggle
+  assert.equal(shouldShowLaunchAtLoginToggle({ ...baseConnected, paired: false, availability: 'unpaired', launchAtLoginSupported: true }), false);
+  assert.equal(shouldShowLaunchAtLoginToggle({ ...baseConnected, availability: 'unavailable', launchAtLoginSupported: true }), false);
+
+  // v1.1.0 connected helper with launchAtLoginSupported: true shows the toggle (including app_translocated disabled state)
+  assert.equal(shouldShowLaunchAtLoginToggle({ ...baseConnected, launchAtLoginSupported: true, launchAtLogin: false, launchAtLoginBlockedReason: null }), true);
+  assert.equal(shouldShowLaunchAtLoginToggle({ ...baseConnected, launchAtLoginSupported: true, launchAtLogin: false, launchAtLoginBlockedReason: 'app_translocated' }), true);
 });

@@ -81,6 +81,9 @@ function validStatus(value: unknown): value is HelperStatusData {
     typeof value.version === 'string' && typeof value.updatedAt === 'string' &&
     Number.isSafeInteger(value.stateRevision) && value.stateRevision >= 0 &&
     (value.activeOperation === null || typeof value.activeOperation === 'string') &&
+    (value.launchAtLogin === undefined || typeof value.launchAtLogin === 'boolean') &&
+    (value.launchAtLoginSupported === undefined || typeof value.launchAtLoginSupported === 'boolean') &&
+    (value.launchAtLoginBlockedReason === undefined || value.launchAtLoginBlockedReason === null || typeof value.launchAtLoginBlockedReason === 'string') &&
     value.displays.every((d) => typeof d.id === 'string' && typeof d.name === 'string' &&
       Number.isFinite(d.width) && Number.isFinite(d.height) && Number.isFinite(d.scale) &&
       typeof d.isMain === 'boolean' && (!d.state || HELPER_STATES.includes(d.state)));
@@ -278,6 +281,18 @@ export class HelperClient {
     });
     if (!validOperation(data)) throw clientError('protocol_version_unsupported', 'The desktop helper returned an invalid operation.');
     return data;
+  }
+
+  async setLaunchAtLogin(enabled: boolean, signal?: AbortSignal): Promise<HelperStatusData> {
+    const { data } = await this.request<HelperStatusData>('/settings/launch-at-login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ enabled: Boolean(enabled) }),
+      signal,
+    });
+    if (!validStatus(data)) throw clientError('protocol_version_unsupported', 'The desktop helper returned an invalid status.');
+    if (!this.snapshot || data.stateRevision >= this.snapshot.stateRevision) this.snapshot = data;
+    return this.snapshot;
   }
 
   async getOperation(id: string, signal?: AbortSignal): Promise<HelperOperation> {

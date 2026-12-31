@@ -23,12 +23,13 @@ if (process.platform !== 'darwin') {
   fs.mkdirSync(resourcesDir, { recursive: true });
   const arm = path.join(work, 'helper-arm64');
   const intel = path.join(work, 'helper-x86_64');
-  const common = ['-O', '-framework', 'AppKit', '-framework', 'AVFoundation', '-framework', 'CoreMedia', '-framework', 'CoreGraphics', '-framework', 'Network'];
+  const common = ['-Osize', '-framework', 'AppKit', '-framework', 'AVFoundation', '-framework', 'CoreMedia', '-framework', 'CoreVideo', '-framework', 'CoreGraphics', '-framework', 'Network'];
   for (const [arch, output] of [['arm64', arm], ['x86_64', intel]]) {
     execFileSync('/usr/bin/swiftc', [...common, '-target', `${arch}-apple-macosx13.0`, source, '-o', output], { stdio: 'inherit' });
   }
   const binary = path.join(macosDir, 'FocusLabHelper');
   execFileSync('/usr/bin/lipo', ['-create', arm, intel, '-output', binary], { stdio: 'inherit' });
+  execFileSync('/usr/bin/strip', ['-x', binary], { stdio: 'inherit' });
   fs.chmodSync(binary, 0o755);
   const info = `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -38,8 +39,8 @@ if (process.platform !== 'darwin') {
 <key>CFBundleIdentifier</key><string>cv.focuslab.helper</string>
 <key>CFBundleName</key><string>FocusLab 壁纸小助手</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleShortVersionString</key><string>1.0.0</string>
-<key>CFBundleVersion</key><string>1.0.0</string>
+<key>CFBundleShortVersionString</key><string>1.1.0</string>
+<key>CFBundleVersion</key><string>1.1.0</string>
 <key>LSUIElement</key><true/>
 <key>LSMinimumSystemVersion</key><string>13.0</string>
 <key>CFBundleURLTypes</key><array><dict><key>CFBundleURLName</key><string>FocusLab Helper Wake</string><key>CFBundleURLSchemes</key><array><string>focuslab-helper</string></array></dict></array>

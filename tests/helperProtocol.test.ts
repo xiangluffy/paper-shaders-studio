@@ -6,14 +6,17 @@ import {
   HELPER_PAIR_TTL_MS,
   HELPER_PORT,
   HELPER_PROTOCOL,
+  HELPER_VERSION,
   isHelperHealth,
   isHelperStatus,
+  isHelperVersionStale,
 } from '../src/helperProtocol';
 
 test('FocusLab helper protocol is pinned to the single loopback port and limits', () => {
   assert.equal(HELPER_PORT, 47321);
   assert.equal(HELPER_BASE_URL, 'http://127.0.0.1:47321');
   assert.equal(HELPER_PROTOCOL, '1.0');
+  assert.equal(HELPER_VERSION, '1.1.0');
   assert.equal(HELPER_LIVE_MAX_BYTES, 250 * 1024 * 1024);
   assert.equal(HELPER_PAIR_TTL_MS, 120_000);
 });
@@ -33,6 +36,17 @@ test('status validation requires monotonic revision fields and displays array', 
     updatedAt: new Date().toISOString(), displays: [], activeOperation: null,
   };
   assert.equal(isHelperStatus(good), true);
+  assert.equal(isHelperStatus({ ...good, version: '1.1.0', launchAtLogin: true, launchAtLoginSupported: true, launchAtLoginBlockedReason: null }), true);
   assert.equal(isHelperStatus({ ...good, stateRevision: '4' }), false);
   assert.equal(isHelperStatus({ ...good, displays: null }), false);
+});
+
+test('version staleness check prompts v1.0.0 users to update to v1.1.0 without nagging current or newer builds', () => {
+  assert.equal(isHelperVersionStale('1.0.0', '1.1.0'), true);
+  assert.equal(isHelperVersionStale('1.0.9', '1.1.0'), true);
+  assert.equal(isHelperVersionStale('1.1.0', '1.1.0'), false);
+  assert.equal(isHelperVersionStale('1.1.1', '1.1.0'), false);
+  assert.equal(isHelperVersionStale('2.0.0', '1.1.0'), false);
+  assert.equal(isHelperVersionStale(undefined, '1.1.0'), false);
+  assert.equal(isHelperVersionStale('1.1.0-beta.1', '1.1.0'), true);
 });

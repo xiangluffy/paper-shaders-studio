@@ -35,6 +35,9 @@ export interface MacWallpaperStatus {
   displayTopologyRevision?: string;
   displays: MacDisplayInfo[];
   live: MacLiveState | null;
+  launchAtLogin?: boolean;
+  launchAtLoginSupported?: boolean;
+  launchAtLoginBlockedReason?: 'app_translocated' | null;
   errorCode?: string;
 }
 export function detectHelperPlatform(ua = typeof navigator !== 'undefined' ? navigator.userAgent : ''): 'darwin' | 'win32' | 'unknown' {
@@ -85,6 +88,15 @@ export function shouldShowMacWallpaperTab(status: MacWallpaperStatus | null | un
   return Boolean(status?.supported === true && (status.platform === 'darwin' || status.platform === 'win32'));
 }
 
+export function shouldShowLaunchAtLoginToggle(status: MacWallpaperStatus | null | undefined): boolean {
+  return Boolean(
+    status?.supported === true &&
+    status.availability === 'available' &&
+    status.paired === true &&
+    status.launchAtLoginSupported === true
+  );
+}
+
 export function buildDisplayTargetOptions(displays: MacDisplayInfo[]): DisplayTargetOption[] {
   if (!Array.isArray(displays) || displays.length === 0) return [{ value: 'all', label: '当前显示器' }];
   if (displays.length === 1) return [{ value: 'all', label: displays[0].name || '当前显示器' }];
@@ -118,6 +130,9 @@ function statusFromHelper(status: HelperStatusData): MacWallpaperStatus {
     displayTopologyRevision: status.displayTopologyRevision,
     displays: status.displays,
     live,
+    launchAtLogin: status.launchAtLogin,
+    launchAtLoginSupported: status.launchAtLoginSupported,
+    launchAtLoginBlockedReason: status.launchAtLoginBlockedReason,
   };
 }
 
@@ -194,6 +209,10 @@ export function cancelMacWallpaperOperation(id: string, signal?: AbortSignal): P
 export async function sendMacWallpaperControl(action: 'pause' | 'resume' | 'stop', target = 'all'): Promise<MacWallpaperStatus> {
   await waitOperation(await helperClient.control(action, { target }), undefined);
   return fetchMacWallpaperStatus();
+}
+
+export async function setMacLaunchAtLogin(enabled: boolean, signal?: AbortSignal): Promise<MacWallpaperStatus> {
+  return statusFromHelper(await helperClient.setLaunchAtLogin(enabled, signal));
 }
 
 export const requestHelperPairing = (clientName?: string, signal?: AbortSignal) => helperClient.requestPairing(clientName, signal);

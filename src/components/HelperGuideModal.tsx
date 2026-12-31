@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Download, RefreshCw, X } from 'lucide-react';
-import { HELPER_PROTOCOL, HELPER_VERSION } from '../helperProtocol';
+import { HELPER_PROTOCOL, HELPER_VERSION, isHelperVersionStale } from '../helperProtocol';
 import type { MacWallpaperStatus } from '../utils/macosWallpaper';
 
 type HelperPlatform = 'darwin' | 'win32';
@@ -15,18 +15,6 @@ interface HelperGuideModalProps {
   onRefresh: () => void;
   onDownload: (platform: HelperPlatform) => void;
   onOpenSettings: () => void;
-}
-
-/** Compare numeric release versions; a newer installed helper is never an update. */
-function needsUpdate(current: string | undefined, expected: string): boolean {
-  const parse = (version: string) => /^(\d+)\.(\d+)\.(\d+)(?:[-+].*)?$/.exec(version);
-  const lhs = current && parse(current);
-  const rhs = parse(expected);
-  if (!lhs || !rhs) return false;
-  for (let i = 1; i <= 3; i += 1) {
-    if (Number(lhs[i]) !== Number(rhs[i])) return Number(lhs[i]) < Number(rhs[i]);
-  }
-  return current!.includes('-') && !expected.includes('-');
 }
 
 const CAPABILITIES = [
@@ -51,7 +39,7 @@ export function HelperGuideModal({ open, platform, status, expectedVersion = HEL
   useEffect(() => { if (open) setSelectedPlatform(platform); }, [open, platform]);
   if (!open) return null;
   const online = status.availability === 'available' && status.paired === true;
-  const updateAvailable = needsUpdate(status.version, expectedVersion);
+  const updateAvailable = isHelperVersionStale(status.version, expectedVersion);
   const protocol = (status as MacWallpaperStatus & { protocol?: string }).protocol || HELPER_PROTOCOL;
   const system = status.platform === 'darwin' ? 'macOS' : status.platform === 'win32' ? 'Windows' : '未知';
   const downloadLabel = online && updateAvailable ? '下载新版本' : selectedPlatform === 'darwin' ? '下载 macOS 小助手' : '下载 Windows 小助手 (.zip)';

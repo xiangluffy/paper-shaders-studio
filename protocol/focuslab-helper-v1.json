@@ -1,7 +1,7 @@
 {
   "name": "FocusLab Helper Protocol",
   "protocol": "1.0",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "listen": { "host": "127.0.0.1", "port": 47321 },
   "allowedOrigins": [
     "https://focuslab.cv",
@@ -22,7 +22,7 @@
   "errors": [
     "unauthorized", "origin_forbidden", "invalid_host", "protocol_version_unsupported",
     "busy", "invalid_state", "invalid_media", "payload_too_large", "display_topology_changed",
-    "display_not_found", "port_in_use", "pairing_denied", "pairing_expired", "helper_error"
+    "display_not_found", "port_in_use", "pairing_denied", "pairing_expired", "app_translocated", "helper_error"
   ],
   "limits": { "liveBytes": 262144000, "pairingTtlSeconds": 120 },
   "endpoints": {
@@ -37,7 +37,8 @@
     "fallbackFrame": { "method": "POST", "path": "/wallpaper/fallback-frame", "auth": true, "body": "raw image/png", "query": ["target", "presetTitle"], "header": "X-FocusLab-Operation-Id" },
     "control": { "method": "POST", "path": "/wallpaper/control", "auth": true, "body": { "action": "pause|resume|stop", "target": "string?" } },
     "operation": { "method": "GET", "path": "/operations/{id}", "auth": true },
-    "operationCancel": { "method": "POST", "path": "/operations/{id}/cancel", "auth": true }
+    "operationCancel": { "method": "POST", "path": "/operations/{id}/cancel", "auth": true },
+    "launchAtLogin": { "method": "POST", "path": "/settings/launch-at-login", "auth": true, "body": { "enabled": "boolean" } }
   },
   "wake": { "scheme": "focuslab-helper", "path": "/wake", "query": "ignored", "sideEffects": "wake-only" }
 }

@@ -22,9 +22,11 @@ import {
 import {
   buildDisplayTargetOptions,
   getHelperDownloadUrl,
+  shouldShowLaunchAtLoginToggle,
   shouldShowMacWallpaperTab,
   type MacWallpaperStatus,
 } from '../utils/macosWallpaper';
+import { HELPER_VERSION, isHelperVersionStale } from '../helperProtocol';
 
 export type ExportPopoverTab = 'mac' | 'download';
 
@@ -44,6 +46,7 @@ interface ExportPopoverProps {
   isApplyingMacLive: boolean;
   macLiveStageText: string | null;
   isControllingMac: boolean;
+  isTogglingLaunchAtLogin?: boolean;
   isPairingHelper?: boolean;
   onToggleOpen: () => void;
   onChangeTab: (tab: ExportPopoverTab) => void;
@@ -56,6 +59,7 @@ interface ExportPopoverProps {
   onApplyMacLive: () => void;
   onCancelMacLive: () => void;
   onMacControl: (action: 'pause' | 'resume' | 'stop') => void;
+  onToggleLaunchAtLogin?: (enabled: boolean) => void;
   onPairHelper?: () => void;
   onCancelPairHelper?: () => void;
   onWakeHelper?: () => void;
@@ -81,6 +85,7 @@ export function ExportPopover({
   isApplyingMacLive,
   macLiveStageText,
   isControllingMac,
+  isTogglingLaunchAtLogin = false,
   isPairingHelper = false,
   onToggleOpen,
   onChangeTab,
@@ -93,6 +98,7 @@ export function ExportPopover({
   onApplyMacLive,
   onCancelMacLive,
   onMacControl,
+  onToggleLaunchAtLogin,
   onPairHelper,
   onCancelPairHelper,
   onWakeHelper,
@@ -161,6 +167,11 @@ export function ExportPopover({
   const isLiveRunning = Boolean(live?.running);
   const isLivePaused = Boolean(live?.paused);
   const helperPlatformLabel = macosStatus.platform === 'win32' ? 'Windows' : 'Mac';
+  const helperVersionStale = Boolean(
+    macosStatus.paired && isHelperVersionStale(macosStatus.version, HELPER_VERSION)
+  );
+  const showLaunchAtLogin = shouldShowLaunchAtLoginToggle(macosStatus);
+  const launchAtLoginBlocked = macosStatus.launchAtLoginBlockedReason === 'app_translocated';
 
   const isBusy = isRecording || isCapturingPng || isApplyingMacStatic || isApplyingMacLive;
   const percent = progress ? Math.min(100, Math.round(progress.ratio * 100)) : 0;
@@ -398,7 +409,69 @@ export function ExportPopover({
                     我已安装 · 唤起小助手
                   </button>
                 </div>
-              ) : <div className="mt-3 flex items-center gap-2 text-[12px] text-emerald-200"><span className="h-2 w-2 rounded-full bg-emerald-400" />小助手已连接{isLiveRunning ? isLivePaused ? ' · 已暂停' : ' · 运行中' : ''}</div>}
+              ) : (
+                <>
+                  <div className="mt-3 flex items-center justify-between gap-2 text-[12px]">
+                    <div className="flex items-center gap-2 text-emerald-200">
+                      <span className="h-2 w-2 rounded-full bg-emerald-400" />
+                      <span>
+                        小助手已连接{isLiveRunning ? (isLivePaused ? ' · 已暂停' : ' · 运行中') : ''}
+                      </span>
+                    </div>
+                    {helperVersionStale && (
+                      <button
+                        type="button"
+                        data-testid="helper-update-badge"
+                        disabled={!canDownload(macosStatus.platform) || downloadingHelper}
+                        onClick={() => void downloadHelper(macosStatus.platform)}
+                        className="shrink-0 cursor-pointer rounded-full bg-amber-400/[0.14] px-2 py-0.5 text-[10.5px] font-medium text-amber-200 transition hover:bg-amber-400/[0.22] disabled:cursor-default disabled:opacity-80"
+                      >
+                        可更新至 v{HELPER_VERSION}
+                      </button>
+                    )}
+                  </div>
+                  {showLaunchAtLogin && (
+                    <div
+                      data-testid="launch-at-login-row"
+                      className="mt-2.5 flex items-center justify-between gap-2.5 rounded-xl bg-white/[0.045] px-3 py-2"
+                    >
+                      <div className="min-w-0">
+                        <div className="text-[12px] font-medium text-slate-200">
+                          开机自动续播最后壁纸
+                        </div>
+                        {launchAtLoginBlocked && (
+                          <p
+                            data-testid="launch-at-login-blocked-hint"
+                            className="mt-0.5 text-[10.5px] text-amber-200/90"
+                          >
+                            移入「应用程序」后可开启
+                          </p>
+                        )}
+                      </div>
+                      <button
+                        type="button"
+                        role="switch"
+                        data-testid="launch-at-login-switch"
+                        aria-label="开机自动续播最后壁纸"
+                        aria-checked={Boolean(macosStatus.launchAtLogin)}
+                        disabled={isTogglingLaunchAtLogin || launchAtLoginBlocked || !onToggleLaunchAtLogin}
+                        onClick={() => onToggleLaunchAtLogin?.(!macosStatus.launchAtLogin)}
+                        className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full p-0.5 transition-colors duration-150 disabled:cursor-not-allowed disabled:opacity-45 ${
+                          macosStatus.launchAtLogin
+                            ? 'bg-[#4F8FFF] shadow-[0_2px_10px_rgba(59,130,246,0.4)]'
+                            : 'bg-white/[0.14]'
+                        }`}
+                      >
+                        <span
+                          className={`h-4 w-4 rounded-full bg-white shadow-sm transition-transform duration-150 ${
+                            macosStatus.launchAtLogin ? 'translate-x-4' : 'translate-x-0'
+                          }`}
+                        />
+                      </button>
+                    </div>
+                  )}
+                </>
+              )}
               {/* Target display selector */}
               <div className="mt-3">
                 <div className="mb-1.5 text-[12px] text-slate-400">目标显示器</div>

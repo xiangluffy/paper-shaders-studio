@@ -1,5 +1,5 @@
 export const HELPER_PROTOCOL = '1.0' as const;
-export const HELPER_VERSION = '1.0.0' as const;
+export const HELPER_VERSION = '1.1.0' as const;
 export const HELPER_HOST = '127.0.0.1';
 export const HELPER_PORT = 47321;
 export const HELPER_BASE_URL = `http://${HELPER_HOST}:${HELPER_PORT}`;
@@ -15,7 +15,7 @@ export type HelperErrorCode =
   | 'unauthorized' | 'origin_forbidden' | 'invalid_host' | 'protocol_version_unsupported'
   | 'busy' | 'invalid_state' | 'invalid_media' | 'payload_too_large'
   | 'display_topology_changed' | 'display_not_found' | 'port_in_use' | 'pairing_denied'
-  | 'pairing_expired' | 'helper_error';
+  | 'pairing_expired' | 'app_translocated' | 'helper_error';
 
 export interface HelperError { code: HelperErrorCode | string; message: string; retryable: boolean; requestId?: string; }
 export interface HelperEnvelope<T = unknown> {
@@ -49,6 +49,9 @@ export interface HelperStatusData {
   updatedAt: string;
   displays: HelperDisplay[];
   activeOperation: string | null;
+  launchAtLogin?: boolean;
+  launchAtLoginSupported?: boolean;
+  launchAtLoginBlockedReason?: 'app_translocated' | null;
 }
 export interface HelperHealthData {
   ok: true;
@@ -70,4 +73,16 @@ export function isHelperStatus(value: unknown): value is HelperStatusData {
   const v = value as Partial<HelperStatusData>;
   return v.protocol === HELPER_PROTOCOL && typeof v.stateRevision === 'number' &&
     typeof v.displayTopologyRevision === 'string' && Array.isArray(v.displays);
+}
+
+/** Compare numeric release versions; a newer installed helper is never stale. */
+export function isHelperVersionStale(current: string | undefined, expected: string = HELPER_VERSION): boolean {
+  const parse = (version: string) => /^(\d+)\.(\d+)\.(\d+)(?:[-+].*)?$/.exec(version);
+  const lhs = current && parse(current);
+  const rhs = parse(expected);
+  if (!lhs || !rhs) return false;
+  for (let i = 1; i <= 3; i += 1) {
+    if (Number(lhs[i]) !== Number(rhs[i])) return Number(lhs[i]) < Number(rhs[i]);
+  }
+  return Boolean(current && current.includes('-') && !expected.includes('-'));
 }
