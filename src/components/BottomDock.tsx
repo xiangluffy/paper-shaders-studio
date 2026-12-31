@@ -101,7 +101,7 @@ export function BottomDock({
       {toastText && !isDrawerOpen && !isImagePaletteOpen && (
         <div
           role="status"
-          className="studio-glass rounded-full border-[#60A5FA]/35 px-3.5 py-1 text-[12px] font-medium text-blue-100"
+          className="studio-glass rounded-full px-3.5 py-1 text-[12px] font-medium text-blue-100"
         >
           {toastText}
         </div>
@@ -159,12 +159,12 @@ export function BottomDock({
               </button>
             </div>
 
-            <div className="h-4 w-px shrink-0 bg-white/[0.12]" />
+            <div className="h-4 w-px shrink-0 bg-white/[0.08]" />
 
             <div className="flex shrink-0 items-center gap-1.5">
               <span
                 data-testid="dock-static-badge"
-                className="font-mono-num shrink-0 rounded-full border border-white/[0.10] bg-white/[0.04] px-2.5 py-1 text-[11px] font-medium text-slate-300 select-none"
+                className="font-mono-num shrink-0 rounded-full bg-white/[0.06] px-2.5 py-1 text-[11px] font-medium text-slate-300 select-none"
               >
                 静态 4K
               </span>
@@ -176,10 +176,10 @@ export function BottomDock({
                 aria-pressed={isFavorited}
                 aria-label={isFavorited ? '取消收藏' : '加入收藏'}
                 title={isFavorited ? '已收藏，点击取消收藏' : '将此静态壁纸加入收藏'}
-                className={`flex w-[76px] shrink-0 cursor-pointer items-center justify-center gap-1 whitespace-nowrap rounded-full border px-2.5 py-1 text-[12px] font-medium transition disabled:cursor-not-allowed disabled:opacity-40 ${
+                className={`flex w-[76px] shrink-0 cursor-pointer items-center justify-center gap-1 whitespace-nowrap rounded-full px-2.5 py-1 text-[12px] font-medium transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#60A5FA]/65 disabled:cursor-not-allowed disabled:opacity-40 ${
                   isFavorited
-                    ? 'border-amber-400/50 bg-amber-500/20 text-amber-100 hover:bg-amber-500/30'
-                    : 'border-white/10 bg-white/[0.05] text-slate-200 hover:bg-white/[0.11] hover:text-white'
+                    ? 'bg-amber-500/25 text-amber-100 hover:bg-amber-500/35'
+                    : 'bg-white/[0.06] text-slate-200 hover:bg-white/[0.12] hover:text-white'
                 }`}
               >
                 <Star
@@ -255,12 +255,12 @@ export function BottomDock({
           </button>
         </div>
 
-        <div className="h-4 w-px shrink-0 bg-white/[0.12]" />
+        <div className="h-4 w-px shrink-0 bg-white/[0.08]" />
 
         {/* Interactive color swatches + count stepper (- [N] +) + randomize */}
         <div className="flex shrink-0 items-center gap-2">
           <div data-testid="dock-colors" className="flex h-7 w-[100px] min-w-[100px] max-w-[100px] shrink-0 items-center justify-center">
-            <div data-testid="palette-capsule" className="flex h-7 w-fit max-w-full items-center rounded-full border border-white/10 bg-white/[0.04]">
+            <div data-testid="palette-capsule" className="flex h-7 w-fit max-w-full items-center rounded-full bg-white/[0.06]">
               <div
                 data-testid="palette-scroll"
                 className="flex h-full w-fit max-w-full items-center overflow-x-auto overflow-y-hidden scroll-smooth rounded-full px-[5px] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
@@ -273,7 +273,7 @@ export function BottomDock({
                       data-testid="palette-swatch"
                       data-color-index={i}
                       title={`点击微调色槽 ${i + 1} (${hex})`}
-                      className={`relative block aspect-square shrink-0 cursor-pointer rounded-full ring-1 ring-white/30 transition-transform duration-150 hover:z-10 hover:scale-125 focus-within:z-20 focus-within:ring-2 focus-within:ring-white/80 ${
+                      className={`relative block aspect-square shrink-0 cursor-pointer rounded-full shadow-[0_1px_4px_rgba(0,0,0,0.45),inset_0_0_0_1px_rgba(255,255,255,0.22)] transition-transform duration-150 hover:z-10 hover:scale-125 focus-within:z-20 focus-within:ring-2 focus-within:ring-[#60A5FA]/80 ${
                         compactDots ? 'h-3.5 w-3.5' : 'h-4 w-4'
                       }`}
                       style={{ backgroundColor: hex }}
@@ -296,10 +296,10 @@ export function BottomDock({
           {/* Color count stepper: - [N] + */}
           <div
             aria-label="配色数量"
-            className={`flex w-[66px] shrink-0 items-center rounded-full border px-0.5 py-0.5 ${
+            className={`flex w-[66px] shrink-0 items-center rounded-full px-0.5 py-0.5 ${
               isFixedCount
-                ? 'border-white/[0.06] bg-white/[0.02] text-slate-500'
-                : 'border-white/10 bg-white/[0.04] text-slate-200'
+                ? 'bg-white/[0.03] text-slate-500'
+                : 'bg-white/[0.06] text-slate-200'
             }`}
             title={
               isFixedCount
@@ -338,7 +338,7 @@ export function BottomDock({
             disabled={isRecording}
             onClick={onRandomizeColors}
             title={`按当前 ${colorCount} 色随机配色 (R)`}
-            className="flex w-[88px] shrink-0 cursor-pointer items-center justify-center gap-1 whitespace-nowrap rounded-full border border-white/10 bg-white/[0.06] px-2.5 py-1 text-[12px] font-medium text-slate-200 transition hover:bg-white/[0.12] hover:text-white active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-40"
+            className="flex w-[88px] shrink-0 cursor-pointer items-center justify-center gap-1 whitespace-nowrap rounded-full bg-white/[0.06] px-2.5 py-1 text-[12px] font-medium text-slate-200 transition hover:bg-white/[0.12] hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#60A5FA]/65 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-40"
           >
             <Shuffle className="h-3.5 w-3.5 shrink-0 text-slate-300" />
             <span>随机配色</span>
@@ -351,10 +351,10 @@ export function BottomDock({
             aria-expanded={isImagePaletteOpen}
             aria-label="传图取色"
             title="上传、拖放或粘贴图片提取关键配色 (支持 ⌘V / Ctrl+V)"
-            className={`relative flex w-[88px] shrink-0 cursor-pointer items-center justify-center gap-1 whitespace-nowrap rounded-full border px-2.5 py-1 text-[12px] font-medium transition active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-40 ${
+            className={`relative flex w-[88px] shrink-0 cursor-pointer items-center justify-center gap-1 whitespace-nowrap rounded-full px-2.5 py-1 text-[12px] font-medium transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#60A5FA]/65 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-40 ${
               isImagePaletteOpen
-                ? 'border-[#60A5FA]/50 bg-[#3B82F6]/30 text-white'
-                : 'border-white/10 bg-white/[0.06] text-slate-200 hover:bg-white/[0.12] hover:text-white'
+                ? 'bg-[#3B82F6]/30 text-white ring-1 ring-[#60A5FA]/50'
+                : 'bg-white/[0.06] text-slate-200 hover:bg-white/[0.12] hover:text-white'
             }`}
           >
             <ImagePlus className="h-3.5 w-3.5 shrink-0 text-[#60A5FA]" />
@@ -365,7 +365,7 @@ export function BottomDock({
           </button>
         </div>
 
-        <div className="h-4 w-px shrink-0 bg-white/[0.12]" />
+        <div className="h-4 w-px shrink-0 bg-white/[0.08]" />
 
         {/* Speed slider */}
         <label className="flex shrink-0 items-center gap-1.5 whitespace-nowrap text-[12px] text-slate-400">
@@ -384,7 +384,7 @@ export function BottomDock({
           />
         </label>
 
-        <div className="h-4 w-px shrink-0 bg-white/[0.12]" />
+        <div className="h-4 w-px shrink-0 bg-white/[0.08]" />
 
         {/* Params, Favorite, Restore default, Play/Pause, Fullscreen */}
         <div className="flex shrink-0 items-center gap-1">
@@ -394,10 +394,10 @@ export function BottomDock({
             onClick={onToggleParams}
             aria-expanded={isParamOpen}
             title="调试当前引擎的真实开源参数"
-            className={`flex w-[64px] shrink-0 cursor-pointer items-center justify-center gap-1 whitespace-nowrap rounded-full border px-2.5 py-1 text-[12px] font-medium transition ${
+            className={`flex w-[64px] shrink-0 cursor-pointer items-center justify-center gap-1 whitespace-nowrap rounded-full px-2.5 py-1 text-[12px] font-medium transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#60A5FA]/65 ${
               isParamOpen
-                ? 'border-[#60A5FA]/50 bg-[#3B82F6]/30 text-white'
-                : 'border-white/10 bg-white/[0.05] text-slate-200 hover:bg-white/[0.11] hover:text-white'
+                ? 'bg-[#3B82F6]/30 text-white ring-1 ring-[#60A5FA]/50'
+                : 'bg-white/[0.06] text-slate-200 hover:bg-white/[0.12] hover:text-white'
             }`}
           >
             <SlidersHorizontal className="h-3.5 w-3.5 shrink-0" />
@@ -411,10 +411,10 @@ export function BottomDock({
             aria-pressed={isFavorited}
             aria-label={isFavorited ? '取消收藏' : '加入收藏'}
             title={isFavorited ? '已收藏，点击取消收藏' : '将当前配色与参数保存为独立收藏'}
-            className={`flex w-[76px] shrink-0 cursor-pointer items-center justify-center gap-1 whitespace-nowrap rounded-full border px-2.5 py-1 text-[12px] font-medium transition disabled:cursor-not-allowed disabled:opacity-40 ${
+            className={`flex w-[76px] shrink-0 cursor-pointer items-center justify-center gap-1 whitespace-nowrap rounded-full px-2.5 py-1 text-[12px] font-medium transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#60A5FA]/65 disabled:cursor-not-allowed disabled:opacity-40 ${
               isFavorited
-                ? 'border-amber-400/50 bg-amber-500/20 text-amber-100 hover:bg-amber-500/30'
-                : 'border-white/10 bg-white/[0.05] text-slate-200 hover:bg-white/[0.11] hover:text-white'
+                ? 'bg-amber-500/25 text-amber-100 hover:bg-amber-500/35'
+                : 'bg-white/[0.06] text-slate-200 hover:bg-white/[0.12] hover:text-white'
             }`}
           >
             <Star
@@ -435,10 +435,10 @@ export function BottomDock({
                 ? '恢复当前壁纸出厂默认配色、色数、速度与参数（不删除收藏）'
                 : '当前已是出厂默认设置'
             }
-            className={`flex w-[88px] shrink-0 cursor-pointer items-center justify-center gap-1 whitespace-nowrap rounded-full border px-2.5 py-1 text-[12px] font-medium transition ${
+            className={`flex w-[88px] shrink-0 cursor-pointer items-center justify-center gap-1 whitespace-nowrap rounded-full px-2.5 py-1 text-[12px] font-medium transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#60A5FA]/65 ${
               isModified
-                ? 'border-[#7CB0FF]/35 bg-[#17335e]/70 text-blue-100 hover:bg-[#214579]'
-                : 'border-white/[0.06] bg-white/[0.025] text-slate-500'
+                ? 'bg-[#1d4ed8]/40 text-blue-100 hover:bg-[#1d4ed8]/55'
+                : 'bg-white/[0.03] text-slate-500'
             } disabled:cursor-not-allowed disabled:opacity-55`}
           >
             <RotateCcw className="h-3.5 w-3.5 shrink-0" />

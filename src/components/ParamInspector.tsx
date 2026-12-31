@@ -36,7 +36,7 @@ export function ParamInspector({
       className="studio-glass-drawer animate-[helperGuideIn_150ms_cubic-bezier(0.16,1,0.3,1)] fixed right-5 bottom-[104px] z-40 flex max-h-[58vh] w-[min(320px,92vw)] flex-col overflow-hidden rounded-2xl text-slate-100"
     >
       {/* Header */}
-      <div className="flex items-center justify-between gap-2 border-b border-white/[0.08] px-3.5 py-2.5">
+      <div className="flex items-center justify-between gap-2 bg-white/[0.03] px-3.5 py-2.5">
         <div className="min-w-0">
           <div className="flex items-center gap-1.5">
             <SlidersHorizontal className="h-3.5 w-3.5 shrink-0 text-[#60A5FA]" />
@@ -96,7 +96,7 @@ export function ParamInspector({
                   disabled={disabled}
                   value={currentVal}
                   onChange={(e) => onChangeParam(field.key, e.target.value)}
-                  className="w-full cursor-pointer rounded-lg border border-white/10 bg-[#0F172A]/90 px-2.5 py-1.5 text-[12px] text-slate-100 outline-none transition focus:border-[#3B82F6]/65 disabled:cursor-not-allowed disabled:opacity-50"
+                  className="w-full cursor-pointer rounded-lg bg-[#0F172A]/85 px-2.5 py-1.5 text-[12px] text-slate-100 outline-none transition hover:bg-[#162238]/90 focus:ring-2 focus:ring-[#3B82F6]/65 disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   {field.options.map((opt) => (
                     <option key={String(opt.value)} value={String(opt.value)}>

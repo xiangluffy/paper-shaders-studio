@@ -91,7 +91,7 @@ export function ImagePalettePopover({
       {/* Upload / Preview dropzone */}
       <div className="mt-2.5">
         {previewUrl ? (
-          <div className="group relative overflow-hidden rounded-xl border border-white/10 bg-[#0B1220]">
+          <div className="group relative overflow-hidden rounded-xl bg-[#0B1220]">
             <img
               src={previewUrl}
               alt={fileName || '参考图缩略图'}
@@ -106,7 +106,7 @@ export function ImagePalettePopover({
                   type="button"
                   disabled={disabled || isExtracting}
                   onClick={() => fileInputRef.current?.click()}
-                  className="cursor-pointer rounded-full border border-white/15 bg-[#090E18]/75 px-2 py-0.5 text-[10.5px] font-medium text-slate-100 transition hover:bg-white/15 disabled:cursor-not-allowed disabled:opacity-50"
+                  className="cursor-pointer rounded-full bg-[#090E18]/80 px-2 py-0.5 text-[10.5px] font-medium text-slate-100 transition hover:bg-white/15 disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   更换图片
                 </button>
@@ -116,7 +116,7 @@ export function ImagePalettePopover({
                   onClick={onClearImage}
                   aria-label="清除参考图片"
                   title="清除参考图片"
-                  className="flex h-5 w-5 cursor-pointer items-center justify-center rounded-full border border-white/15 bg-[#090E18]/75 text-slate-300 transition hover:bg-rose-500/30 hover:text-rose-200 disabled:cursor-not-allowed disabled:opacity-50"
+                  className="flex h-5 w-5 cursor-pointer items-center justify-center rounded-full bg-[#090E18]/80 text-slate-300 transition hover:bg-rose-500/30 hover:text-rose-200 disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   <Trash2 className="h-3 w-3" />
                 </button>
@@ -128,7 +128,7 @@ export function ImagePalettePopover({
             type="button"
             disabled={disabled || isExtracting}
             onClick={() => fileInputRef.current?.click()}
-            className="flex w-full cursor-pointer flex-col items-center justify-center gap-1.5 rounded-xl border border-dashed border-white/20 bg-white/[0.03] px-3 py-5 text-center transition hover:border-[#60A5FA]/60 hover:bg-[#3B82F6]/[0.08] disabled:cursor-not-allowed disabled:opacity-50"
+            className="flex w-full cursor-pointer flex-col items-center justify-center gap-1.5 rounded-xl bg-white/[0.05] px-3 py-5 text-center transition hover:bg-[#3B82F6]/[0.12] hover:ring-1 hover:ring-[#60A5FA]/45 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#60A5FA]/70 disabled:cursor-not-allowed disabled:opacity-50"
           >
             <ImagePlus className="h-5 w-5 text-[#60A5FA]" />
             <span className="text-[12px] font-medium text-slate-200">
@@ -147,7 +147,7 @@ export function ImagePalettePopover({
         <div
           role="radiogroup"
           aria-label="取色氛围模式"
-          className="flex items-center gap-0.5 rounded-full border border-white/10 bg-white/[0.04] p-0.5"
+          className="flex items-center gap-0.5 rounded-full bg-white/[0.05] p-0.5"
         >
           {(
             [
@@ -179,7 +179,7 @@ export function ImagePalettePopover({
 
       {/* Candidate key colors preview */}
       {candidates.length > 0 && (
-        <div className="mt-3 rounded-xl border border-white/[0.08] bg-white/[0.03] px-2.5 py-2">
+        <div className="mt-3 rounded-xl bg-white/[0.04] px-2.5 py-2">
           <div className="flex items-center justify-between text-[11px]">
             <span className="text-slate-400">提取关键色 ({candidates.length})</span>
             <span className="font-mono-num text-slate-300">
@@ -196,7 +196,7 @@ export function ImagePalettePopover({
                   className={`h-4 w-4 rounded-full transition-transform ${
                     inUse
                       ? 'scale-105 ring-2 ring-[#60A5FA] ring-offset-1 ring-offset-[#090E18]'
-                      : 'opacity-65 ring-1 ring-white/25'
+                      : 'opacity-65 shadow-[0_1px_4px_rgba(0,0,0,0.45),inset_0_0_0_1px_rgba(255,255,255,0.20)]'
                   }`}
                   style={{ backgroundColor: hex }}
                 />
@@ -210,7 +210,7 @@ export function ImagePalettePopover({
       {errorText && (
         <div
           role="alert"
-          className="mt-2.5 rounded-xl border border-rose-400/25 bg-rose-500/[0.12] px-2.5 py-1.5 text-[11.5px] text-rose-200"
+          className="mt-2.5 rounded-xl bg-rose-500/[0.14] px-2.5 py-1.5 text-[11.5px] text-rose-200"
         >
           {errorText}
         </div>
@@ -234,7 +234,7 @@ export function ImagePalettePopover({
             disabled={disabled || isExtracting}
             onClick={onReapplyCurrentCount}
             title={`按当前 ${colorCount} 色重新应用此图配色`}
-            className="flex shrink-0 cursor-pointer items-center gap-1 rounded-full border border-white/[0.12] bg-white/[0.05] px-2.5 py-1.5 text-[11.5px] font-medium text-slate-200 transition hover:bg-white/[0.12] hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
+            className="flex shrink-0 cursor-pointer items-center gap-1 rounded-full bg-white/[0.06] px-2.5 py-1.5 text-[11.5px] font-medium text-slate-200 transition hover:bg-white/[0.12] hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
           >
             <RefreshCw className="h-3 w-3" />
             <span>重提</span>

@@ -197,8 +197,8 @@ test('exportStaticWallpaperPng passes through exact 4K original PNG bytes and sc
     {
       presetId: 'static-dream-funk-ambient',
       file: path.join(process.cwd(), 'public/wallpapers/static/dream-funk-ambient.png'),
-      expectedBytes: 5_024_330,
-      expectedSha256: '10f16cc65fcc3273600ca1de63bb8c43dabe58d7021ed001ca30c345fe35d62a',
+      expectedBytes: 5_071_490,
+      expectedSha256: 'ca93f7924e3ce7d5205c9898fe28311919f9bd0e33615f0b7bf64559c57b5bdc',
     },
   ];
 

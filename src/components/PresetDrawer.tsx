@@ -266,7 +266,7 @@ export function PresetDrawer({
         className="studio-glass-drawer animate-[helperGuideIn_150ms_cubic-bezier(0.16,1,0.3,1)] fixed inset-x-0 bottom-[104px] z-40 mx-auto flex max-h-[64vh] w-[min(860px,calc(100vw-32px))] flex-col overflow-hidden rounded-2xl text-slate-100"
       >
         {/* Top bar: tabs + search + reset-all + close */}
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.08] px-3.5 py-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-2 bg-white/[0.03] px-3.5 py-2.5">
           <div className="flex flex-wrap items-center gap-0.5" role="tablist" aria-label="按引擎筛选">
             {filterTabs.map((tab) => {
               const selected = filterTab === tab.id;
@@ -306,7 +306,7 @@ export function PresetDrawer({
                 }}
                 placeholder="筛选材质或名称..."
                 aria-label="搜索预设"
-                className="w-36 rounded-full border border-white/10 bg-white/[0.05] py-1 pr-7 pl-8 text-[12px] text-slate-100 placeholder-slate-400/80 outline-none transition focus:w-44 focus:border-[#3B82F6]/60 focus:bg-white/[0.08]"
+                className="w-36 rounded-full bg-white/[0.06] py-1 pr-7 pl-8 text-[12px] text-slate-100 placeholder-slate-400/80 outline-none transition focus:w-44 focus:bg-white/[0.10] focus:ring-2 focus:ring-[#3B82F6]/60"
               />
               {query && (
                 <button
@@ -337,10 +337,10 @@ export function PresetDrawer({
                 setFeedback('已将全部预设恢复出厂默认（已保留所有收藏）');
               }}
               title={`将全部 ${ALL_PRESETS.length} 套壁纸恢复出厂默认，不会删除收藏`}
-              className={`flex shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-full border px-2.5 py-1 text-[11.5px] font-medium transition disabled:cursor-not-allowed disabled:opacity-40 ${
+              className={`flex shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-full px-2.5 py-1 text-[11.5px] font-medium transition disabled:cursor-not-allowed disabled:opacity-40 ${
                 confirmResetAll
-                  ? 'border-amber-400/60 bg-amber-500/25 text-amber-100'
-                  : 'border-white/10 bg-white/[0.04] text-slate-300 hover:bg-white/[0.1] hover:text-white'
+                  ? 'bg-amber-500/25 text-amber-100 ring-1 ring-amber-400/55'
+                  : 'bg-white/[0.06] text-slate-300 hover:bg-white/[0.12] hover:text-white'
               }`}
             >
               <RotateCcw className="h-3 w-3" />
@@ -363,7 +363,7 @@ export function PresetDrawer({
 
         {/* Favorites backup bar when viewing Favorites tab */}
         {filterTab === 'favorites' && (
-          <div className="flex items-center justify-between gap-2 border-b border-white/[0.06] bg-white/[0.02] px-3.5 py-2 text-[11.5px]">
+          <div className="flex items-center justify-between gap-2 bg-white/[0.02] px-3.5 py-2 text-[11.5px]">
             <span className="text-slate-400">
               每条收藏独立保存配色、色数、速度与开源参数，互不影响
             </span>
@@ -375,7 +375,7 @@ export function PresetDrawer({
                   onExportFavorites();
                   setFeedback('已导出收藏 JSON 备份');
                 }}
-                className="flex cursor-pointer items-center gap-1 rounded-full border border-white/10 bg-white/[0.05] px-2.5 py-0.5 text-slate-200 transition hover:bg-white/[0.12] disabled:cursor-not-allowed disabled:opacity-40"
+                className="flex cursor-pointer items-center gap-1 rounded-full bg-white/[0.06] px-2.5 py-0.5 text-slate-200 transition hover:bg-white/[0.12] disabled:cursor-not-allowed disabled:opacity-40"
               >
                 <Download className="h-3 w-3" />
                 <span>导出 JSON</span>
@@ -383,7 +383,7 @@ export function PresetDrawer({
               <button
                 type="button"
                 onClick={() => fileInputRef.current?.click()}
-                className="flex cursor-pointer items-center gap-1 rounded-full border border-white/10 bg-white/[0.05] px-2.5 py-0.5 text-slate-200 transition hover:bg-white/[0.12]"
+                className="flex cursor-pointer items-center gap-1 rounded-full bg-white/[0.06] px-2.5 py-0.5 text-slate-200 transition hover:bg-white/[0.12]"
               >
                 <Upload className="h-3 w-3" />
                 <span>导入 JSON</span>
@@ -435,10 +435,10 @@ export function PresetDrawer({
                     <div
                       key={fav.id}
                       data-testid="favorite-card"
-                      className={`group relative flex flex-col rounded-xl border p-1.5 transition-all duration-150 ${
+                      className={`group relative flex flex-col rounded-xl p-1.5 transition-all duration-150 ${
                         isActive
-                          ? 'border-[#3B82F6]/80 bg-[#3B82F6]/[0.16] text-white shadow-[0_0_0_1px_rgba(59,130,246,0.35),0_4px_18px_rgba(59,130,246,0.22)]'
-                          : 'border-white/[0.08] bg-white/[0.03] text-slate-200 hover:border-white/25'
+                          ? 'bg-[#3B82F6]/[0.18] text-white ring-1 ring-[#4F8FFF]/85 shadow-[0_4px_18px_rgba(59,130,246,0.22)]'
+                          : 'bg-white/[0.04] text-slate-200 hover:bg-white/[0.08]'
                       }`}
                     >
                       {isEditing ? (
@@ -461,7 +461,7 @@ export function PresetDrawer({
                                 if (e.key === 'Escape') setRenamingId(null);
                               }}
                               aria-label="重命名收藏"
-                              className="min-w-0 flex-1 rounded-md border border-[#3B82F6]/60 bg-[#0B1220] px-2 py-0.5 text-[11.5px] text-white outline-none"
+                              className="min-w-0 flex-1 rounded-md bg-[#0B1220] px-2 py-0.5 text-[11.5px] text-white outline-none ring-1 ring-[#3B82F6]/65"
                             />
                             <button
                               type="button"
@@ -513,7 +513,7 @@ export function PresetDrawer({
                           </button>
 
                           {/* Subtle hover action pills in top-right corner */}
-                          <div className="absolute top-2.5 right-2.5 flex items-center gap-0.5 rounded-full border border-white/15 bg-[#090E18]/80 p-0.5 opacity-0 backdrop-blur-md transition-opacity group-hover:opacity-100 focus-within:opacity-100">
+                          <div className="absolute top-2.5 right-2.5 flex items-center gap-0.5 rounded-full bg-[#090E18]/85 p-0.5 opacity-0 shadow-lg backdrop-blur-md transition-opacity group-hover:opacity-100 focus-within:opacity-100">
                             <button
                               type="button"
                               onClick={(e) => {
@@ -595,10 +595,10 @@ export function PresetDrawer({
                           data-testid="preset-card"
                           data-preset-id={preset.id}
                           onClick={() => onSelectPresetIndex(globalIndex)}
-                          className={`group flex cursor-pointer flex-col rounded-xl border p-1.5 text-left transition-all duration-150 outline-none ${
+                          className={`group flex cursor-pointer flex-col rounded-xl p-1.5 text-left transition-all duration-150 outline-none focus-visible:ring-2 focus-visible:ring-[#60A5FA]/70 ${
                             isActive
-                              ? 'border-[#3B82F6]/85 bg-[#3B82F6]/[0.16] text-white shadow-[0_0_0_1px_rgba(59,130,246,0.35),0_4px_18px_rgba(59,130,246,0.22)]'
-                              : 'border-white/[0.08] bg-white/[0.03] text-slate-200 hover:border-white/25'
+                              ? 'bg-[#3B82F6]/[0.18] text-white ring-1 ring-[#4F8FFF]/85 shadow-[0_4px_18px_rgba(59,130,246,0.22)]'
+                              : 'bg-white/[0.04] text-slate-200 hover:bg-white/[0.08]'
                           }`}
                         >
                           <div className="relative">
@@ -658,7 +658,7 @@ export function PresetDrawer({
         </div>
 
         {/* Footer */}
-        <div className="flex items-center justify-between border-t border-white/[0.06] px-3.5 py-1.5 text-[11px] text-slate-400/80">
+        <div className="flex items-center justify-between bg-white/[0.025] px-3.5 py-1.5 text-[11px] text-slate-400/80">
           <span className="font-mono-num">
             {feedback ||
               (filterTab === 'favorites'

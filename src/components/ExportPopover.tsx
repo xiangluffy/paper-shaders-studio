@@ -187,12 +187,12 @@ export function ExportPopover({
         onClick={onToggleOpen}
         aria-expanded={isOpen}
         data-testid="export-trigger"
-        className={`studio-glass flex h-[36px] shrink-0 cursor-pointer items-center gap-2 whitespace-nowrap rounded-full px-4 text-[13px] font-medium transition-all duration-200 ${
+        className={`studio-glass-interactive flex h-[36px] shrink-0 cursor-pointer items-center gap-2 whitespace-nowrap rounded-full px-4 text-[13px] font-medium ${
           isRecording || isApplyingMacLive
-            ? 'border-[#60A5FA]/50 bg-[#1E3A8A]/65 text-white shadow-[0_4px_20px_rgba(59,130,246,0.4)]'
+            ? 'bg-[#1E3A8A]/75 text-white ring-1 ring-[#60A5FA]/50'
             : isOpen
-              ? 'border-[#60A5FA]/40 bg-[#1E3A5F]/65 text-white'
-              : 'bg-[#172844]/70 text-slate-100 hover:bg-[#1E3558]/80'
+              ? 'bg-[#162742]/80 text-white ring-1 ring-[#60A5FA]/40'
+              : 'text-slate-100 hover:text-white'
         }`}
       >
         {isApplyingMacLive ? (
@@ -249,7 +249,7 @@ export function ExportPopover({
             <div
               role="tablist"
               aria-label="壁纸操作模式"
-              className="grid grid-cols-2 gap-1 rounded-xl border border-white/10 bg-white/[0.04] p-1"
+              className="grid grid-cols-2 gap-1 rounded-xl bg-white/[0.05] p-1"
             >
               <button
                 type="button"
@@ -287,7 +287,7 @@ export function ExportPopover({
               <h2 className="text-[14px] font-semibold tracking-tight text-slate-100">
                 导出 16:9 壁纸素材
               </h2>
-              <span className="rounded-full border border-white/[0.12] bg-white/[0.04] px-2.5 py-0.5 text-[11px] font-medium text-slate-300">
+              <span className="rounded-full bg-white/[0.06] px-2.5 py-0.5 text-[11px] font-medium text-slate-300">
                 DeskCanvas 兼容
               </span>
             </div>
@@ -298,7 +298,7 @@ export function ExportPopover({
             <div className="mb-1.5 flex items-center justify-between text-[12px] text-slate-400">
               <span>分辨率</span>
               {macSupported && effectiveTab === 'download' && !isStatic && (
-                <span className="rounded-full border border-white/[0.10] bg-white/[0.04] px-2 py-0.5 text-[10.5px] text-slate-300">
+                <span className="rounded-full bg-white/[0.06] px-2 py-0.5 text-[10.5px] text-slate-300">
                   DeskCanvas 兼容
                 </span>
               )}
@@ -313,10 +313,10 @@ export function ExportPopover({
                     type="button"
                     disabled={isBusy}
                     onClick={() => onChangeResolution(resKey)}
-                    className={`flex cursor-pointer flex-col items-center justify-center rounded-xl border py-2.5 transition-all duration-150 disabled:cursor-not-allowed disabled:opacity-60 ${
+                    className={`flex cursor-pointer flex-col items-center justify-center rounded-xl py-2.5 transition-all duration-150 disabled:cursor-not-allowed disabled:opacity-60 ${
                       selected
-                        ? 'border-[#7CB0FF]/60 bg-[#4F8FFF] text-white shadow-[0_4px_18px_rgba(59,130,246,0.36)]'
-                        : 'border-white/10 bg-white/[0.035] text-slate-200 hover:bg-white/[0.07]'
+                        ? 'bg-[#4F8FFF] text-white shadow-[0_4px_18px_rgba(59,130,246,0.36)]'
+                        : 'bg-white/[0.05] text-slate-200 hover:bg-white/[0.09]'
                     }`}
                   >
                     <span className="text-[13px] font-semibold leading-tight">
@@ -338,7 +338,7 @@ export function ExportPopover({
           {effectiveTab === 'mac' ? (
             <>
               {helperUnavailable ? (
-                <div className="mt-3 rounded-xl border border-slate-300/20 bg-slate-400/[0.08] px-3 py-3">
+                <div className="mt-3 rounded-xl bg-white/[0.05] px-3 py-3">
                   <div className="flex items-center gap-2 text-[12px] font-medium text-slate-100">
                     <span className="h-2 w-2 rounded-full bg-slate-400" />
                     未检测到本机小助手
@@ -353,12 +353,12 @@ export function ExportPopover({
                       下载 {helperPlatformLabel} 小助手
                     </button>
                   ) : null}
-                  <button type="button" onClick={onWakeHelper} className="mt-1.5 w-full rounded-full border border-white/[0.12] bg-white/[0.04] py-1.5 text-[11px] text-slate-300 hover:bg-white/[0.08] hover:text-white">
+                  <button type="button" onClick={onWakeHelper} className="mt-1.5 w-full rounded-full bg-white/[0.06] py-1.5 text-[11px] text-slate-300 transition hover:bg-white/[0.11] hover:text-white">
                     我已安装 · 唤起小助手
                   </button>
                 </div>
               ) : helperError ? (
-                <div className="mt-3 rounded-xl border border-red-300/25 bg-red-400/[0.08] px-3 py-3">
+                <div className="mt-3 rounded-xl bg-red-500/[0.10] px-3 py-3">
                   <div className="flex items-center gap-2 text-[12px] font-medium text-red-100">
                     <span className="h-2 w-2 rounded-full bg-red-400" />
                     小助手连接失败
@@ -368,12 +368,12 @@ export function ExportPopover({
                   </p>
                   {safariRestricted && <p className="mt-2 text-[11px] leading-relaxed text-amber-200">Safari 可能限制 HTTPS 网页直连本机。可换用 Chrome / Arc / Edge，或下载 PNG / MP4 后从小助手菜单导入。</p>}
                   <button type="button" onClick={onRefreshHelper} className="mt-1 text-[11px] text-blue-200 hover:text-white">↻ 重新检测</button>
-                  <button type="button" onClick={onWakeHelper} className="mt-2 w-full rounded-full border border-white/[0.12] bg-white/[0.04] py-1.5 text-[11px] text-slate-300 hover:bg-white/[0.08] hover:text-white">
+                  <button type="button" onClick={onWakeHelper} className="mt-2 w-full rounded-full bg-white/[0.06] py-1.5 text-[11px] text-slate-300 transition hover:bg-white/[0.11] hover:text-white">
                     唤起小助手并重试
                   </button>
                 </div>
               ) : !macosStatus.paired ? (
-                <div className="mt-3 rounded-xl border border-amber-300/25 bg-amber-400/[0.08] px-3 py-3">
+                <div className="mt-3 rounded-xl bg-amber-400/[0.10] px-3 py-3">
                   <div className="flex items-center gap-2 text-[12px] font-medium text-amber-100">
                     <span className="h-2 w-2 rounded-full bg-amber-300" />
                     未配对本机小助手
@@ -393,7 +393,7 @@ export function ExportPopover({
                   <button
                     type="button"
                     onClick={onWakeHelper}
-                    className="mt-1.5 w-full rounded-full border border-white/[0.12] bg-white/[0.04] py-1.5 text-[11px] text-slate-300 hover:bg-white/[0.08] hover:text-white"
+                    className="mt-1.5 w-full rounded-full bg-white/[0.06] py-1.5 text-[11px] text-slate-300 transition hover:bg-white/[0.11] hover:text-white"
                   >
                     我已安装 · 唤起小助手
                   </button>
@@ -412,10 +412,10 @@ export function ExportPopover({
                         type="button"
                     disabled={isBusy || !macosStatus.paired || displayOptions.length === 1}
                         onClick={() => onChangeDisplayTarget(opt.value)}
-                        className={`max-w-full cursor-pointer truncate rounded-full border px-2.5 py-1 text-[11.5px] font-medium transition disabled:cursor-default ${
+                        className={`max-w-full cursor-pointer truncate rounded-full px-2.5 py-1 text-[11.5px] font-medium transition disabled:cursor-default ${
                           selected
-                            ? 'border-[#7CB0FF]/55 bg-[#4F8FFF]/20 text-blue-100'
-                            : 'border-white/10 bg-white/[0.035] text-slate-300 hover:bg-white/[0.08] hover:text-white'
+                            ? 'bg-[#4F8FFF]/25 text-blue-100 ring-1 ring-[#60A5FA]/50'
+                            : 'bg-white/[0.05] text-slate-300 hover:bg-white/[0.10] hover:text-white'
                         }`}
                       >
                         {opt.label}
@@ -427,7 +427,7 @@ export function ExportPopover({
 
               {/* Natural loop cycle info (dynamic wallpapers only) */}
               {!isStatic && (
-                <div className="mt-3 rounded-xl border border-white/[0.08] bg-white/[0.03] px-3 py-2 text-[11.5px] text-slate-300">
+                <div className="mt-3 rounded-xl bg-white/[0.04] px-3 py-2 text-[11.5px] text-slate-300">
                   <div className="font-mono-num flex items-center justify-between gap-2">
                     <span className="text-slate-200">
                       当前速度 {cycleInfo.effectiveSpeed.toFixed(1)}x · 完整一圈 {cycleInfo.cycleSec.toFixed(1)}s
@@ -467,7 +467,7 @@ export function ExportPopover({
                   {isLiveRunning && live && (
                     <p
                       data-testid="static-replaces-live-hint"
-                      className="mt-2.5 rounded-xl border border-amber-300/20 bg-amber-400/[0.08] px-3 py-1.5 text-[11px] leading-relaxed text-amber-100"
+                      className="mt-2.5 rounded-xl bg-amber-400/[0.10] px-3 py-1.5 text-[11px] leading-relaxed text-amber-100"
                     >
                       设置静态壁纸将自动替换当前动态桌面
                     </p>
@@ -478,7 +478,7 @@ export function ExportPopover({
                   {/* Primary action: One-click macOS Live Wallpaper */}
                   <div className="mt-3.5">
                     {isApplyingMacLive ? (
-                      <div className="rounded-2xl border border-[#60A5FA]/35 bg-[#0F1E3A]/85 p-3">
+                      <div className="rounded-2xl bg-[#0F1E3A]/85 p-3 ring-1 ring-[#60A5FA]/35">
                         <div className="flex items-center justify-between text-[12px]">
                           <span className="flex items-center gap-1.5 font-medium text-blue-200">
                             <Loader2 className="h-3.5 w-3.5 animate-spin text-[#60A5FA]" />
@@ -503,7 +503,7 @@ export function ExportPopover({
                         <button
                           type="button"
                           onClick={onCancelMacLive}
-                          className="mt-2.5 flex w-full cursor-pointer items-center justify-center gap-1 rounded-full border border-white/[0.12] bg-white/[0.06] py-1.5 text-[12px] font-medium text-slate-200 transition hover:bg-white/[0.12] hover:text-white"
+                          className="mt-2.5 flex w-full cursor-pointer items-center justify-center gap-1 rounded-full bg-white/[0.07] py-1.5 text-[12px] font-medium text-slate-200 transition hover:bg-white/[0.13] hover:text-white"
                         >
                           <X className="h-3.5 w-3.5" />
                           取消操作
@@ -527,7 +527,7 @@ export function ExportPopover({
                     type="button"
                     disabled={isBusy || !macosStatus.paired}
                     onClick={onApplyMacStatic}
-                    className="mt-2.5 flex w-full cursor-pointer items-center justify-center gap-1.5 rounded-full border border-white/[0.12] bg-white/[0.04] py-2.5 text-[13px] font-medium text-slate-100 transition-all duration-150 hover:bg-white/[0.09] disabled:cursor-not-allowed disabled:opacity-50"
+                    className="mt-2.5 flex w-full cursor-pointer items-center justify-center gap-1.5 rounded-full bg-white/[0.06] py-2.5 text-[13px] font-medium text-slate-100 transition-all duration-150 hover:bg-white/[0.11] disabled:cursor-not-allowed disabled:opacity-50"
                   >
                     {isApplyingMacStatic ? (
                       <>
@@ -546,7 +546,7 @@ export function ExportPopover({
 
               {/* Running live wallpaper control bar */}
               {isLiveRunning && live && (
-                <div className="mt-3 rounded-xl border border-emerald-400/20 bg-emerald-500/[0.07] px-3 py-2.5">
+                <div className="mt-3 rounded-xl bg-emerald-500/[0.09] px-3 py-2.5">
                   <div className="flex items-center justify-between gap-2 text-[11.5px]">
                     <div className="flex min-w-0 items-center gap-1.5">
                       <span
@@ -565,7 +565,7 @@ export function ExportPopover({
                       type="button"
                       disabled={isControllingMac || isApplyingMacLive}
                       onClick={() => onMacControl(live.paused ? 'resume' : 'pause')}
-                      className="flex cursor-pointer items-center justify-center gap-1 rounded-lg border border-white/[0.12] bg-white/[0.06] py-1.5 text-[11.5px] font-medium text-slate-100 transition hover:bg-white/[0.12] disabled:cursor-not-allowed disabled:opacity-50"
+                      className="flex cursor-pointer items-center justify-center gap-1 rounded-lg bg-white/[0.07] py-1.5 text-[11.5px] font-medium text-slate-100 transition hover:bg-white/[0.13] disabled:cursor-not-allowed disabled:opacity-50"
                     >
                       {live.paused ? (
                         <>
@@ -583,7 +583,7 @@ export function ExportPopover({
                       type="button"
                       disabled={isControllingMac || isApplyingMacLive}
                       onClick={() => onMacControl('stop')}
-                      className="flex cursor-pointer items-center justify-center gap-1 rounded-lg border border-rose-400/25 bg-rose-500/[0.10] py-1.5 text-[11.5px] font-medium text-rose-200 transition hover:bg-rose-500/[0.20] disabled:cursor-not-allowed disabled:opacity-50"
+                      className="flex cursor-pointer items-center justify-center gap-1 rounded-lg bg-rose-500/[0.14] py-1.5 text-[11.5px] font-medium text-rose-200 transition hover:bg-rose-500/[0.22] disabled:cursor-not-allowed disabled:opacity-50"
                     >
                       <Square className="h-3 w-3" />
                       <span>停止</span>
@@ -594,7 +594,7 @@ export function ExportPopover({
             </>
           ) : isStatic ? (
             <>
-              <div className="mt-3 rounded-xl border border-white/[0.08] bg-white/[0.03] px-3 py-2 text-[11.5px] text-slate-300">
+              <div className="mt-3 rounded-xl bg-white/[0.04] px-3 py-2 text-[11.5px] text-slate-300">
                 <div className="font-mono-num flex items-center justify-between gap-2">
                   <span className="text-slate-200">
                     {activeResLabel} · {RESOLUTION_SPECS[resolution].dimensionsText}
@@ -630,7 +630,7 @@ export function ExportPopover({
             </>
           ) : (
             <>
-              <div className="mt-3 rounded-xl border border-white/[0.08] bg-white/[0.03] px-3 py-2 text-[11.5px] text-slate-300">
+              <div className="mt-3 rounded-xl bg-white/[0.04] px-3 py-2 text-[11.5px] text-slate-300">
                 <div className="font-mono-num flex items-center justify-between gap-2">
                   <span className="text-slate-200">
                     当前速度 {cycleInfo.effectiveSpeed.toFixed(1)}x · 完整一圈 {cycleInfo.cycleSec.toFixed(1)}s
@@ -646,7 +646,7 @@ export function ExportPopover({
               {/* Primary action: One-click full loop H.264 MP4 */}
               <div className="mt-3.5">
                 {isRecording ? (
-                  <div className="rounded-2xl border border-[#60A5FA]/35 bg-[#0F1E3A]/85 p-3">
+                  <div className="rounded-2xl bg-[#0F1E3A]/85 p-3 ring-1 ring-[#60A5FA]/35">
                     <div className="flex items-center justify-between text-[12px]">
                       <span className="flex items-center gap-1.5 font-medium text-blue-200">
                         <Loader2 className="h-3.5 w-3.5 animate-spin text-[#60A5FA]" />
@@ -670,7 +670,7 @@ export function ExportPopover({
                     <button
                       type="button"
                       onClick={onCancelRecord}
-                      className="mt-2.5 flex w-full cursor-pointer items-center justify-center gap-1 rounded-full border border-white/[0.12] bg-white/[0.06] py-1.5 text-[12px] font-medium text-slate-200 transition hover:bg-white/[0.12] hover:text-white"
+                      className="mt-2.5 flex w-full cursor-pointer items-center justify-center gap-1 rounded-full bg-white/[0.07] py-1.5 text-[12px] font-medium text-slate-200 transition hover:bg-white/[0.13] hover:text-white"
                     >
                       <X className="h-3.5 w-3.5" />
                       取消导出
@@ -693,7 +693,7 @@ export function ExportPopover({
                 type="button"
                 disabled={isBusy}
                 onClick={onCapturePng}
-                className="mt-2.5 flex w-full cursor-pointer items-center justify-center gap-1.5 rounded-full border border-white/[0.12] bg-white/[0.04] py-2.5 text-[13px] font-medium text-slate-100 transition-all duration-150 hover:bg-white/[0.09] disabled:cursor-not-allowed disabled:opacity-50"
+                className="mt-2.5 flex w-full cursor-pointer items-center justify-center gap-1.5 rounded-full bg-white/[0.06] py-2.5 text-[13px] font-medium text-slate-100 transition-all duration-150 hover:bg-white/[0.11] disabled:cursor-not-allowed disabled:opacity-50"
               >
                 {isCapturingPng ? (
                   <>
@@ -710,7 +710,7 @@ export function ExportPopover({
                 <button
                   type="button"
                   onClick={onOpenLumenNativeExport}
-                  className="mt-2 flex w-full cursor-pointer items-center justify-center gap-1.5 rounded-full border border-white/[0.08] bg-transparent py-1.5 text-[11.5px] text-slate-300 transition hover:border-white/[0.16] hover:bg-white/[0.05] hover:text-white"
+                  className="mt-2 flex w-full cursor-pointer items-center justify-center gap-1.5 rounded-full bg-white/[0.04] py-1.5 text-[11.5px] text-slate-300 transition hover:bg-white/[0.09] hover:text-white"
                 >
                   <ExternalLink className="h-3 w-3" />
                   <span>呼出 LUMEN 原生调参 / 导出器</span>
@@ -720,10 +720,10 @@ export function ExportPopover({
           )}
 
           {/* Status feedback banner */}
-          <details className="mt-3 border-t border-white/10 pt-2 text-[11px] text-slate-300">
+          <details className="mt-3 rounded-xl bg-white/[0.04] px-3 py-2 text-[11px] text-slate-300">
             <summary className="cursor-pointer">下载壁纸小助手（Mac / Windows）</summary>
             <div className="mt-2 flex gap-2">
-              {(['darwin', 'win32'] as const).map((platform) => <button key={platform} type="button" disabled={!canDownload(platform) || downloadingHelper} onClick={() => void downloadHelper(platform)} className="flex-1 rounded-lg border border-white/15 px-2 py-1.5 disabled:opacity-40">下载 {platform === 'darwin' ? 'Mac' : 'Windows'}</button>)}
+              {(['darwin', 'win32'] as const).map((platform) => <button key={platform} type="button" disabled={!canDownload(platform) || downloadingHelper} onClick={() => void downloadHelper(platform)} className="flex-1 rounded-lg bg-white/[0.07] px-2 py-1.5 transition hover:bg-white/[0.12] disabled:opacity-40">下载 {platform === 'darwin' ? 'Mac' : 'Windows'}</button>)}
             </div>
             <p role="status" className="mt-2 leading-relaxed">{downloadMessage}</p>
             <p className="mt-1 leading-relaxed">{helperPlatformLabel === 'Mac' ? '首次使用：移到“应用程序”并尝试打开；若开发者无法验证，到“系统设置 → 隐私与安全性 → 仍要打开”。本测试包未公证，请确认来源后放行。' : '首次使用：解压后双击运行；若弹出 SmartScreen，点“更多信息 → 仍要运行”。本测试包未签名，请确认来源后运行。'}</p>
@@ -732,8 +732,8 @@ export function ExportPopover({
             <div
               className={`mt-2.5 flex items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-[11.5px] ${
                 statusMessage.type === 'success'
-                  ? 'border border-emerald-400/25 bg-emerald-500/[0.12] text-emerald-200'
-                  : 'border border-rose-400/25 bg-rose-500/[0.12] text-rose-200'
+                  ? 'bg-emerald-500/[0.14] text-emerald-200'
+                  : 'bg-rose-500/[0.14] text-rose-200'
               }`}
             >
               {statusMessage.type === 'success' && (

@@ -1596,12 +1596,12 @@ export default function App() {
         <div className="flex items-center gap-2">
         {detectHelperPlatform() !== 'unknown' && (
           <div className="group relative">
-            <button type="button" data-testid="helper-trigger" aria-label="桌面小助手" aria-expanded={helperGuideOpen} disabled={isExportBusy} onClick={() => { setHelperGuideOpen(true); setExportOpen(false); setDrawerOpen(false); setParamOpen(false); setImagePaletteOpen(false); }} className="studio-glass flex h-[36px] shrink-0 items-center gap-2 rounded-full px-3 text-[13px] font-medium text-slate-200 hover:bg-white/[0.08] disabled:opacity-40">
+            <button type="button" data-testid="helper-trigger" aria-label="桌面小助手" aria-expanded={helperGuideOpen} disabled={isExportBusy} onClick={() => { setHelperGuideOpen(true); setExportOpen(false); setDrawerOpen(false); setParamOpen(false); setImagePaletteOpen(false); }} className="studio-glass-interactive flex h-[36px] shrink-0 cursor-pointer items-center gap-2 rounded-full px-3 text-[13px] font-medium text-slate-200 hover:text-white disabled:opacity-40">
               <span className={`h-2 w-2 rounded-full ${helperVersionStale ? 'bg-orange-300' : helperConnected ? 'bg-emerald-400' : 'bg-amber-300'}`} />
               <Monitor aria-hidden="true" className="h-3.5 w-3.5 min-[1100px]:hidden" />
               <span data-testid="helper-trigger-label" className="hidden whitespace-nowrap min-[1100px]:inline">{helperVersionStale ? '可更新' : helperConnected ? '小助手在线' : '桌面小助手'}</span>
             </button>
-            {!exportOpen && !helperGuideOpen && <div data-testid="helper-hover-card" className="pointer-events-none absolute right-0 top-[calc(100%+10px)] w-[272px] rounded-2xl border border-white/10 bg-[#0b1220]/95 p-3 text-[11px] text-slate-300 opacity-0 shadow-xl transition-opacity delay-[120ms] duration-150 group-hover:opacity-100">
+            {!exportOpen && !helperGuideOpen && <div data-testid="helper-hover-card" className="studio-glass-popover pointer-events-none absolute right-0 top-[calc(100%+10px)] w-[272px] rounded-2xl p-3 text-[11px] text-slate-300 opacity-0 transition-opacity delay-[120ms] duration-150 group-hover:opacity-100">
               <div className="font-medium text-slate-100">FocusLab 桌面小助手</div>
               <div className={`mt-1 ${helperConnected && !helperVersionStale ? 'text-emerald-200' : 'text-amber-200'}`}>{helperConnected ? helperVersionStale ? `可更新至 v${HELPER_VERSION}` : `● v${macosStatus.version || '版本待确认'}` : '● 未连接'}</div>
               {helperConnected ? <div className="mt-1 text-slate-300">{helperPlatformName} · {macosStatus.displays.length} 个屏幕 · {helperStateName}</div> : <ul className="mt-1 space-y-0.5 text-slate-400"><li>Web + 轻量桌面助手，免装重客户端</li><li>1080p / 4K 一键设静/动态桌面</li><li>134 套动静态壁纸、调参取色与收藏</li></ul>}
@@ -1892,7 +1892,7 @@ export default function App() {
             });
             wakeHud();
           }}
-          className="studio-glass flex h-9 w-9 items-center justify-center rounded-full border border-white/10 text-sm font-semibold text-slate-200 shadow-lg transition hover:bg-white/[0.1] hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#60A5FA]/70"
+          className="studio-glass-interactive flex h-9 w-9 cursor-pointer items-center justify-center rounded-full text-sm font-semibold text-slate-200 hover:text-white"
         >
           ?
         </button>
@@ -1900,7 +1900,7 @@ export default function App() {
           role="tooltip"
           data-testid="shortcut-card"
           aria-hidden={!(shortcutOpen || (shortcutHover && !shortcutDismissed))}
-          className={`absolute bottom-[calc(100%+10px)] left-0 w-[206px] rounded-2xl border border-white/10 bg-[#0b1220]/95 p-3 text-[11px] text-slate-300 shadow-xl backdrop-blur-md transition-all duration-150 ${
+          className={`studio-glass absolute bottom-[calc(100%+10px)] left-0 w-[206px] rounded-2xl p-3 text-[11px] text-slate-300 transition-all duration-150 ${
             shortcutOpen || (shortcutHover && !shortcutDismissed)
               ? 'translate-y-0 opacity-100'
               : 'pointer-events-none translate-y-1 opacity-0'

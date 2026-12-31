@@ -55,10 +55,10 @@ export function TopBar({
               type="button"
               data-testid={`engine-tab-${engineId}`}
               onClick={() => onSelectEngine(engineId)}
-              className={`cursor-pointer whitespace-nowrap rounded-full px-2 py-1.5 text-[12px] font-medium transition-all duration-200 min-[1100px]:px-2.5 min-[1100px]:text-[12.5px] ${
+              className={`cursor-pointer whitespace-nowrap rounded-full px-2 py-1.5 text-[12px] font-medium transition-all duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#60A5FA]/70 min-[1100px]:px-2.5 min-[1100px]:text-[12.5px] ${
                 isActive
                   ? 'bg-[#4F8FFF] text-[#F8FAFC] shadow-[0_2px_14px_rgba(59,130,246,0.45)]'
-                  : 'text-slate-300/90 hover:bg-white/[0.06] hover:text-white'
+                  : 'text-slate-300/90 hover:bg-white/[0.07] hover:text-white'
               }`}
             >
               {meta.label}{' '}
@@ -69,16 +69,16 @@ export function TopBar({
           );
         })}
 
-        <div className="mx-0.5 h-4 w-px shrink-0 bg-white/10" />
+        <div className="mx-0.5 h-4 w-px shrink-0 bg-white/[0.08]" />
 
         <button
           type="button"
           onClick={onSelectFavorites}
           aria-label="查看我的收藏"
-          className={`flex cursor-pointer items-center gap-1 whitespace-nowrap rounded-full px-2 py-1.5 text-[12px] font-medium transition-all duration-200 min-[1100px]:px-2.5 min-[1100px]:text-[12.5px] ${
+          className={`flex cursor-pointer items-center gap-1 whitespace-nowrap rounded-full px-2 py-1.5 text-[12px] font-medium transition-all duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#60A5FA]/70 min-[1100px]:px-2.5 min-[1100px]:text-[12.5px] ${
             viewMode === 'favorites'
               ? 'bg-[#4F8FFF] text-[#F8FAFC] shadow-[0_2px_14px_rgba(59,130,246,0.45)]'
-              : 'text-slate-300/90 hover:bg-white/[0.06] hover:text-white'
+              : 'text-slate-300/90 hover:bg-white/[0.07] hover:text-white'
           }`}
         >
           <Star
@@ -118,10 +118,10 @@ export function TopBar({
           type="button"
           onClick={onToggleLumenNativeUI}
           title="切换 LUMEN 原生参数与导出面板"
-          className={`studio-glass flex cursor-pointer items-center gap-1.5 rounded-full px-3 py-2 text-[12px] font-medium transition-all duration-200 ${
+          className={`studio-glass-interactive flex cursor-pointer items-center gap-1.5 rounded-full px-3 py-2 text-[12px] font-medium ${
             lumenNativeUI
-              ? 'border-[#60A5FA]/50 bg-[#3B82F6]/30 text-white'
-              : 'text-slate-300 hover:bg-white/[0.08] hover:text-white'
+              ? 'bg-[#3B82F6]/35 text-white ring-1 ring-[#60A5FA]/50'
+              : 'text-slate-200 hover:text-white'
           }`}
         >
           <SlidersHorizontal className="h-3.5 w-3.5" />
