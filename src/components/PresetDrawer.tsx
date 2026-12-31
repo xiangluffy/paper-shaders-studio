@@ -13,11 +13,22 @@ import {
 } from 'lucide-react';
 import {
   ALL_PRESETS,
-  ENGINE_META,
+  DYNAMIC_PRESETS,
   PRESET_BY_ID,
-  type EngineId,
+  STATIC_WALLPAPER_PRESETS,
+  type PrimaryCategory,
   type WallpaperPreset,
 } from '../data/presets';
+import {
+  filterPresetsForDrawer,
+  formatDrawerFooterSummary,
+  getDynamicEngineTabs,
+  getFavoriteCardBadge,
+  getStaticSubCategories,
+  shouldShowStaticSubCategoryRow,
+  type DynamicEngineFilter,
+  type StaticSubCategoryFilter,
+} from '../utils/hierarchy';
 import type { FavoriteRecipe, WallpaperTuningState } from '../utils/storage';
 import {
   buildFallbackGradient,
@@ -26,11 +37,11 @@ import {
   nextThumbnailRetryAction,
 } from '../utils/thumbnails';
 
-export type DrawerFilterTab = 'all' | 'favorites' | EngineId;
+export type DrawerPrimaryTab = PrimaryCategory;
 
 interface PresetDrawerProps {
   isOpen: boolean;
-  initialTab: DrawerFilterTab;
+  initialCategory: DrawerPrimaryTab;
   activeViewMode: 'preset' | 'favorites';
   activePresetId: string;
   activeFavoriteId: string | null;
@@ -46,6 +57,10 @@ interface PresetDrawerProps {
   onResetAllPresets: () => void;
   onClose: () => void;
 }
+
+const DYNAMIC_ENGINE_TABS = getDynamicEngineTabs();
+const STATIC_SUB_CATEGORIES = getStaticSubCategories(STATIC_WALLPAPER_PRESETS);
+const SHOW_STATIC_SUB_ROW = shouldShowStaticSubCategoryRow(STATIC_WALLPAPER_PRESETS);
 
 function ThumbnailImage({
   src,
@@ -127,7 +142,7 @@ function ThumbnailImage({
 
 export function PresetDrawer({
   isOpen,
-  initialTab,
+  initialCategory,
   activeViewMode,
   activePresetId,
   activeFavoriteId,
@@ -143,7 +158,11 @@ export function PresetDrawer({
   onResetAllPresets,
   onClose,
 }: PresetDrawerProps) {
-  const [filterTab, setFilterTab] = useState<DrawerFilterTab>(initialTab);
+  const [primaryTab, setPrimaryTab] = useState<DrawerPrimaryTab>(initialCategory);
+  const [dynamicEngineFilter, setDynamicEngineFilter] =
+    useState<DynamicEngineFilter>('all');
+  const [staticSubCategoryFilter, setStaticSubCategoryFilter] =
+    useState<StaticSubCategoryFilter>('all');
   const [query, setQuery] = useState('');
   const [confirmResetAll, setConfirmResetAll] = useState(false);
   const [renamingId, setRenamingId] = useState<string | null>(null);
@@ -156,7 +175,9 @@ export function PresetDrawer({
 
   useEffect(() => {
     if (isOpen) {
-      setFilterTab(initialTab);
+      setPrimaryTab(initialCategory);
+      setDynamicEngineFilter('all');
+      setStaticSubCategoryFilter('all');
       setQuery('');
       setConfirmResetAll(false);
       setRenamingId(null);
@@ -166,7 +187,7 @@ export function PresetDrawer({
       }, 40);
       return () => window.clearTimeout(timer);
     }
-  }, [isOpen, initialTab]);
+  }, [isOpen, initialCategory]);
 
   // Auto-cancel two-step confirmation after 4s
   useEffect(() => {
@@ -181,19 +202,14 @@ export function PresetDrawer({
     [favorites]
   );
 
-  const filterTabs: Array<{ id: DrawerFilterTab; label: string; count: number }> = [
-    { id: 'paper', label: 'Paper', count: ENGINE_META.paper.count },
-    { id: 'lumen', label: 'LUMEN', count: ENGINE_META.lumen.count },
-    { id: 'gradient', label: 'Gradient', count: ENGINE_META.gradient.count },
-    { id: 'cosmos', label: '深空', count: ENGINE_META.cosmos.count },
-    { id: 'static', label: ENGINE_META.static.label, count: ENGINE_META.static.count },
-    { id: 'favorites', label: '★ 收藏', count: favorites.length },
-    { id: 'all', label: '全部', count: ALL_PRESETS.length },
-  ];
-
   const groupedPresets = useMemo(() => {
-    if (filterTab === 'favorites') return [];
-    const q = query.trim().toLowerCase();
+    if (primaryTab === 'favorites') return [];
+    const matched = filterPresetsForDrawer({
+      primaryTab,
+      dynamicEngine: dynamicEngineFilter,
+      staticSubCategory: staticSubCategoryFilter,
+      query,
+    });
     const groups: Array<{
       group: string;
       items: Array<{ preset: WallpaperPreset; globalIndex: number }>;
@@ -203,43 +219,42 @@ export function PresetDrawer({
       Array<{ preset: WallpaperPreset; globalIndex: number }>
     >();
 
-    ALL_PRESETS.forEach((preset, globalIndex) => {
-      if (filterTab !== 'all' && preset.engine !== filterTab) return;
-      if (q) {
-        const extra =
-          preset.engine === 'static'
-            ? `${preset.subtitle ?? ''} ${(preset.searchKeywords ?? []).join(' ')}`
-            : '';
-        const haystack = `${preset.codeName} ${preset.label} ${preset.group} ${preset.engine} ${extra}`.toLowerCase();
-        if (!haystack.includes(q)) return;
-      }
-      let list = groupMap.get(preset.group);
+    for (const entry of matched) {
+      let list = groupMap.get(entry.preset.group);
       if (!list) {
         list = [];
-        groupMap.set(preset.group, list);
-        groups.push({ group: preset.group, items: list });
+        groupMap.set(entry.preset.group, list);
+        groups.push({ group: entry.preset.group, items: list });
       }
-      list.push({ preset, globalIndex });
-    });
+      list.push(entry);
+    }
 
     return groups;
-  }, [filterTab, query]);
+  }, [primaryTab, dynamicEngineFilter, staticSubCategoryFilter, query]);
 
   const filteredFavorites = useMemo(() => {
-    if (filterTab !== 'favorites') return [];
+    if (primaryTab !== 'favorites') return [];
     const q = query.trim().toLowerCase();
     if (!q) return favorites;
     return favorites.filter((fav) => {
       const base = PRESET_BY_ID[fav.presetId];
-      const hay = `${fav.title} ${fav.engine} ${base?.codeName ?? ''} ${base?.label ?? ''}`.toLowerCase();
+      const extra =
+        base?.engine === 'static'
+          ? `${base.subtitle ?? ''} ${base.subCategory ?? ''} ${(base.searchKeywords ?? []).join(' ')}`
+          : '';
+      const hay = `${fav.title} ${fav.engine} ${base?.codeName ?? ''} ${base?.label ?? ''} ${extra}`.toLowerCase();
       return hay.includes(q);
     });
-  }, [filterTab, favorites, query]);
+  }, [primaryTab, favorites, query]);
 
   const totalMatches =
-    filterTab === 'favorites'
+    primaryTab === 'favorites'
       ? filteredFavorites.length
       : groupedPresets.reduce((sum, g) => sum + g.items.length, 0);
+
+  const showSecondaryRow =
+    primaryTab === 'dynamic' ||
+    (primaryTab === 'static' && SHOW_STATIC_SUB_ROW);
 
   if (!isOpen) return null;
 
@@ -249,6 +264,14 @@ export function PresetDrawer({
     }
     setRenamingId(null);
   };
+
+  const footerSummary = formatDrawerFooterSummary({
+    primaryTab,
+    dynamicEngine: dynamicEngineFilter,
+    staticSubCategory: staticSubCategoryFilter,
+    count: totalMatches,
+    modifiedCount: primaryTab === 'dynamic' ? modifiedCount : 0,
+  });
 
   return (
     <>
@@ -263,35 +286,100 @@ export function PresetDrawer({
       <section
         role="dialog"
         aria-label="预设快选抽屉"
+        data-testid="preset-drawer"
         className="studio-glass-drawer animate-[helperGuideIn_150ms_cubic-bezier(0.16,1,0.3,1)] fixed inset-x-0 bottom-[104px] z-40 mx-auto flex max-h-[64vh] w-[min(860px,calc(100vw-32px))] flex-col overflow-hidden rounded-2xl text-slate-100"
       >
-        {/* Top bar: tabs + search + reset-all + close */}
-        <div className="flex flex-wrap items-center justify-between gap-2 bg-white/[0.03] px-3.5 py-2.5">
-          <div className="flex flex-wrap items-center gap-0.5" role="tablist" aria-label="按引擎筛选">
-            {filterTabs.map((tab) => {
-              const selected = filterTab === tab.id;
-              return (
-                <button
-                  key={tab.id}
-                  type="button"
-                  role="tab"
-                  aria-selected={selected}
-                  onClick={() => {
-                    setFilterTab(tab.id);
-                  }}
-                  className={`cursor-pointer whitespace-nowrap rounded-full px-2 py-1 text-[11.5px] font-medium transition-all duration-150 ${
-                    selected
-                      ? 'bg-[#3B82F6] text-white shadow-[0_2px_10px_rgba(59,130,246,0.4)]'
-                      : 'text-slate-300/85 hover:bg-white/[0.06] hover:text-white'
-                  }`}
-                >
-                  {tab.label}{' '}
-                  <span className={selected ? 'text-white/85' : 'text-slate-500'}>
-                    {tab.count}
-                  </span>
-                </button>
-              );
-            })}
+        {/* Row 1: Strictly 3 primary tabs + search + reset-all + close */}
+        <div
+          data-testid="drawer-primary-bar"
+          className="flex flex-wrap items-center justify-between gap-2 bg-white/[0.03] px-3.5 py-2.5"
+        >
+          <div
+            className="flex flex-wrap items-center gap-1"
+            role="tablist"
+            aria-label="按大类筛选"
+          >
+            <button
+              type="button"
+              role="tab"
+              data-testid="drawer-primary-tab-dynamic"
+              aria-selected={primaryTab === 'dynamic'}
+              onClick={() => {
+                setPrimaryTab('dynamic');
+              }}
+              className={`cursor-pointer whitespace-nowrap rounded-full border-0 px-2.5 py-1 text-[12px] font-medium outline-none transition-all duration-150 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#60A5FA]/70 ${
+                primaryTab === 'dynamic'
+                  ? 'bg-[#3B82F6] text-white shadow-[0_2px_10px_rgba(59,130,246,0.4)]'
+                  : 'text-slate-300/85 hover:bg-white/[0.06] hover:text-white'
+              }`}
+            >
+              动态壁纸{' '}
+              <span
+                className={`font-mono-num ${
+                  primaryTab === 'dynamic' ? 'text-white/85' : 'text-slate-500'
+                }`}
+              >
+                {DYNAMIC_PRESETS.length}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              role="tab"
+              data-testid="drawer-primary-tab-static"
+              aria-selected={primaryTab === 'static'}
+              onClick={() => {
+                setPrimaryTab('static');
+              }}
+              className={`cursor-pointer whitespace-nowrap rounded-full border-0 px-2.5 py-1 text-[12px] font-medium outline-none transition-all duration-150 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#60A5FA]/70 ${
+                primaryTab === 'static'
+                  ? 'bg-[#3B82F6] text-white shadow-[0_2px_10px_rgba(59,130,246,0.4)]'
+                  : 'text-slate-300/85 hover:bg-white/[0.06] hover:text-white'
+              }`}
+            >
+              静态壁纸{' '}
+              <span
+                className={`font-mono-num ${
+                  primaryTab === 'static' ? 'text-white/85' : 'text-slate-500'
+                }`}
+              >
+                {STATIC_WALLPAPER_PRESETS.length}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              role="tab"
+              data-testid="drawer-primary-tab-favorites"
+              aria-selected={primaryTab === 'favorites'}
+              onClick={() => {
+                setPrimaryTab('favorites');
+              }}
+              className={`flex cursor-pointer items-center gap-1 whitespace-nowrap rounded-full border-0 px-2.5 py-1 text-[12px] font-medium outline-none transition-all duration-150 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#60A5FA]/70 ${
+                primaryTab === 'favorites'
+                  ? 'bg-[#3B82F6] text-white shadow-[0_2px_10px_rgba(59,130,246,0.4)]'
+                  : 'text-slate-300/85 hover:bg-white/[0.06] hover:text-white'
+              }`}
+            >
+              <Star
+                aria-hidden="true"
+                className={`h-3 w-3 shrink-0 ${
+                  primaryTab === 'favorites' && favorites.length > 0
+                    ? 'fill-amber-300 text-amber-200'
+                    : primaryTab === 'favorites'
+                      ? 'fill-none text-white/90'
+                      : 'fill-none text-slate-400'
+                }`}
+              />
+              <span>收藏</span>
+              <span
+                className={`font-mono-num ${
+                  primaryTab === 'favorites' ? 'text-white/85' : 'text-slate-500'
+                }`}
+              >
+                {favorites.length}
+              </span>
+            </button>
           </div>
 
           <div className="flex items-center gap-1.5">
@@ -316,7 +404,7 @@ export function PresetDrawer({
                     searchRef.current?.focus();
                   }}
                   aria-label="清空搜索"
-                  className="absolute right-2 flex h-4 w-4 cursor-pointer items-center justify-center rounded-full text-slate-400 hover:text-white"
+                  className="absolute right-2 flex h-4 w-4 cursor-pointer items-center justify-center rounded-full border-0 text-slate-400 outline-none hover:text-white"
                 >
                   <X className="h-3 w-3" />
                 </button>
@@ -337,7 +425,7 @@ export function PresetDrawer({
                 setFeedback('已将全部预设恢复出厂默认（已保留所有收藏）');
               }}
               title={`将全部 ${ALL_PRESETS.length} 套壁纸恢复出厂默认，不会删除收藏`}
-              className={`flex shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-full px-2.5 py-1 text-[11.5px] font-medium transition disabled:cursor-not-allowed disabled:opacity-40 ${
+              className={`flex shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-full border-0 px-2.5 py-1 text-[11.5px] font-medium outline-none transition focus:outline-none focus-visible:ring-2 focus-visible:ring-[#60A5FA]/70 disabled:cursor-not-allowed disabled:opacity-40 ${
                 confirmResetAll
                   ? 'bg-amber-500/25 text-amber-100 ring-1 ring-amber-400/55'
                   : 'bg-white/[0.06] text-slate-300 hover:bg-white/[0.12] hover:text-white'
@@ -354,16 +442,137 @@ export function PresetDrawer({
               }}
               title="关闭抽屉 (Esc)"
               aria-label="关闭抽屉"
-              className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-full text-slate-400 transition hover:bg-white/[0.08] hover:text-white"
+              className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-full border-0 text-slate-400 outline-none transition hover:bg-white/[0.08] hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-[#60A5FA]/70"
             >
               <X className="h-3.5 w-3.5" />
             </button>
           </div>
         </div>
 
+        {/* Row 2: Data-driven secondary filter bar (shown for dynamic; shown for static only when >= 2 subCategories) */}
+        {showSecondaryRow && (
+          <div
+            data-testid="drawer-secondary-bar"
+            role="tablist"
+            aria-label={
+              primaryTab === 'dynamic' ? '按动态引擎筛选' : '按静态分类筛选'
+            }
+            className="flex flex-wrap items-center gap-1 bg-white/[0.02] px-3.5 py-1.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]"
+          >
+            {primaryTab === 'dynamic' ? (
+              <>
+                <button
+                  type="button"
+                  role="tab"
+                  data-testid="drawer-engine-filter-all"
+                  aria-selected={dynamicEngineFilter === 'all'}
+                  onClick={() => setDynamicEngineFilter('all')}
+                  className={`cursor-pointer whitespace-nowrap rounded-full border-0 px-2.5 py-1 text-[11.5px] font-medium outline-none transition-colors duration-150 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#60A5FA]/70 ${
+                    dynamicEngineFilter === 'all'
+                      ? 'bg-white/[0.12] text-white'
+                      : 'text-slate-400 hover:bg-white/[0.06] hover:text-slate-200'
+                  }`}
+                >
+                  全部{' '}
+                  <span
+                    className={`font-mono-num ${
+                      dynamicEngineFilter === 'all'
+                        ? 'text-white/75'
+                        : 'text-slate-500'
+                    }`}
+                  >
+                    {DYNAMIC_PRESETS.length}
+                  </span>
+                </button>
+
+                {DYNAMIC_ENGINE_TABS.map((eng) => {
+                  const selected = dynamicEngineFilter === eng.id;
+                  return (
+                    <button
+                      key={eng.id}
+                      type="button"
+                      role="tab"
+                      data-testid={`drawer-engine-filter-${eng.id}`}
+                      aria-selected={selected}
+                      onClick={() => setDynamicEngineFilter(eng.id)}
+                      className={`cursor-pointer whitespace-nowrap rounded-full border-0 px-2.5 py-1 text-[11.5px] font-medium outline-none transition-colors duration-150 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#60A5FA]/70 ${
+                        selected
+                          ? 'bg-white/[0.12] text-white'
+                          : 'text-slate-400 hover:bg-white/[0.06] hover:text-slate-200'
+                      }`}
+                    >
+                      {eng.label}{' '}
+                      <span
+                        className={`font-mono-num ${
+                          selected ? 'text-white/75' : 'text-slate-500'
+                        }`}
+                      >
+                        {eng.count}
+                      </span>
+                    </button>
+                  );
+                })}
+              </>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  role="tab"
+                  data-testid="drawer-static-filter-all"
+                  aria-selected={staticSubCategoryFilter === 'all'}
+                  onClick={() => setStaticSubCategoryFilter('all')}
+                  className={`cursor-pointer whitespace-nowrap rounded-full border-0 px-2.5 py-1 text-[11.5px] font-medium outline-none transition-colors duration-150 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#60A5FA]/70 ${
+                    staticSubCategoryFilter === 'all'
+                      ? 'bg-white/[0.12] text-white'
+                      : 'text-slate-400 hover:bg-white/[0.06] hover:text-slate-200'
+                  }`}
+                >
+                  全部{' '}
+                  <span
+                    className={`font-mono-num ${
+                      staticSubCategoryFilter === 'all'
+                        ? 'text-white/75'
+                        : 'text-slate-500'
+                    }`}
+                  >
+                    {STATIC_WALLPAPER_PRESETS.length}
+                  </span>
+                </button>
+                {STATIC_SUB_CATEGORIES.map((sub) => {
+                  const selected = staticSubCategoryFilter === sub.id;
+                  return (
+                    <button
+                      key={sub.id}
+                      type="button"
+                      role="tab"
+                      data-testid={`drawer-static-filter-${sub.id}`}
+                      aria-selected={selected}
+                      onClick={() => setStaticSubCategoryFilter(sub.id)}
+                      className={`cursor-pointer whitespace-nowrap rounded-full border-0 px-2.5 py-1 text-[11.5px] font-medium outline-none transition-colors duration-150 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#60A5FA]/70 ${
+                        selected
+                          ? 'bg-white/[0.12] text-white'
+                          : 'text-slate-400 hover:bg-white/[0.06] hover:text-slate-200'
+                      }`}
+                    >
+                      {sub.label}{' '}
+                      <span
+                        className={`font-mono-num ${
+                          selected ? 'text-white/75' : 'text-slate-500'
+                        }`}
+                      >
+                        {sub.count}
+                      </span>
+                    </button>
+                  );
+                })}
+              </>
+            )}
+          </div>
+        )}
+
         {/* Favorites backup bar when viewing Favorites tab */}
-        {filterTab === 'favorites' && (
-          <div className="flex items-center justify-between gap-2 bg-white/[0.02] px-3.5 py-2 text-[11.5px]">
+        {primaryTab === 'favorites' && (
+          <div className="flex items-center justify-between gap-2 bg-white/[0.02] px-3.5 py-2 text-[11.5px] shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]">
             <span className="text-slate-400">
               每条收藏独立保存配色、色数、速度与开源参数，互不影响
             </span>
@@ -375,7 +584,7 @@ export function PresetDrawer({
                   onExportFavorites();
                   setFeedback('已导出收藏 JSON 备份');
                 }}
-                className="flex cursor-pointer items-center gap-1 rounded-full bg-white/[0.06] px-2.5 py-0.5 text-slate-200 transition hover:bg-white/[0.12] disabled:cursor-not-allowed disabled:opacity-40"
+                className="flex cursor-pointer items-center gap-1 rounded-full border-0 bg-white/[0.06] px-2.5 py-0.5 text-slate-200 outline-none transition hover:bg-white/[0.12] disabled:cursor-not-allowed disabled:opacity-40"
               >
                 <Download className="h-3 w-3" />
                 <span>导出 JSON</span>
@@ -383,7 +592,7 @@ export function PresetDrawer({
               <button
                 type="button"
                 onClick={() => fileInputRef.current?.click()}
-                className="flex cursor-pointer items-center gap-1 rounded-full bg-white/[0.06] px-2.5 py-0.5 text-slate-200 transition hover:bg-white/[0.12]"
+                className="flex cursor-pointer items-center gap-1 rounded-full border-0 bg-white/[0.06] px-2.5 py-0.5 text-slate-200 outline-none transition hover:bg-white/[0.12]"
               >
                 <Upload className="h-3 w-3" />
                 <span>导入 JSON</span>
@@ -412,14 +621,15 @@ export function PresetDrawer({
         )}
 
         {/* Content body: 16:9 thumbnail grid */}
-        <div
-          className="studio-scrollbar flex-1 overflow-y-auto px-3.5 py-3"
-        >
-          {filterTab === 'favorites' ? (
+        <div className="studio-scrollbar flex-1 overflow-y-auto px-3.5 py-3">
+          {primaryTab === 'favorites' ? (
             filteredFavorites.length === 0 ? (
-              <div className="py-10 text-center text-[12.5px] text-slate-400">
+              <div
+                data-testid="favorites-empty-state"
+                className="py-10 text-center text-[12.5px] text-slate-400"
+              >
                 {favorites.length === 0
-                  ? '暂无收藏配方 — 调好壁纸后点击底部「★ 收藏」即可保存独立方案'
+                  ? '暂无收藏配方 — 浏览动态或静态壁纸时，点击底部「★ 收藏」即可保存独立方案'
                   : `未找到匹配 “${query}” 的收藏`}
               </div>
             ) : (
@@ -430,6 +640,7 @@ export function PresetDrawer({
                   const dots = fav.state.colors.slice(0, 4);
                   const isEditing = renamingId === fav.id;
                   const thumbSrc = fav.thumbnailDataUrl || getPresetThumbnailUrl(fav.presetId);
+                  const badgeLabel = getFavoriteCardBadge(fav.engine);
 
                   return (
                     <div
@@ -467,7 +678,7 @@ export function PresetDrawer({
                               type="button"
                               onClick={() => commitRename(fav.id)}
                               aria-label="确认重命名"
-                              className="flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-full bg-[#3B82F6] text-white"
+                              className="flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-full border-0 bg-[#3B82F6] text-white outline-none"
                             >
                               <Check className="h-3 w-3" />
                             </button>
@@ -479,7 +690,7 @@ export function PresetDrawer({
                             ref={isActive ? activeItemRef : undefined}
                             type="button"
                             onClick={() => onSelectFavorite(fav.id)}
-                            className="flex w-full cursor-pointer flex-col text-left outline-none"
+                            className="flex w-full cursor-pointer flex-col border-0 text-left outline-none"
                           >
                             <div className="relative">
                               <ThumbnailImage
@@ -493,6 +704,12 @@ export function PresetDrawer({
                                 className="absolute top-1.5 left-1.5 flex h-5 w-5 items-center justify-center rounded-full bg-[#090E18]/75 backdrop-blur-sm"
                               >
                                 <Star className="h-2.5 w-2.5 fill-amber-400 text-amber-300" />
+                              </span>
+                              <span
+                                data-testid="favorite-card-badge"
+                                className="absolute right-1.5 bottom-1.5 rounded-full bg-[#090E18]/75 px-1.5 py-0.5 text-[9.5px] font-medium text-slate-200/90 backdrop-blur-sm"
+                              >
+                                {badgeLabel}
                               </span>
                             </div>
 
@@ -523,7 +740,7 @@ export function PresetDrawer({
                               }}
                               title="重命名"
                               aria-label="重命名收藏"
-                              className="flex h-5 w-5 cursor-pointer items-center justify-center rounded-full text-slate-300 transition hover:bg-white/15 hover:text-white"
+                              className="flex h-5 w-5 cursor-pointer items-center justify-center rounded-full border-0 text-slate-300 outline-none transition hover:bg-white/15 hover:text-white"
                             >
                               <Pencil className="h-2.5 w-2.5" />
                             </button>
@@ -535,7 +752,7 @@ export function PresetDrawer({
                               }}
                               title="复制配方"
                               aria-label="复制收藏"
-                              className="flex h-5 w-5 cursor-pointer items-center justify-center rounded-full text-slate-300 transition hover:bg-white/15 hover:text-white"
+                              className="flex h-5 w-5 cursor-pointer items-center justify-center rounded-full border-0 text-slate-300 outline-none transition hover:bg-white/15 hover:text-white"
                             >
                               <Copy className="h-2.5 w-2.5" />
                             </button>
@@ -547,7 +764,7 @@ export function PresetDrawer({
                               }}
                               title="删除收藏"
                               aria-label="删除收藏"
-                              className="flex h-5 w-5 cursor-pointer items-center justify-center rounded-full text-slate-300 transition hover:bg-rose-500/30 hover:text-rose-200"
+                              className="flex h-5 w-5 cursor-pointer items-center justify-center rounded-full border-0 text-slate-300 outline-none transition hover:bg-rose-500/30 hover:text-rose-200"
                             >
                               <Trash2 className="h-2.5 w-2.5" />
                             </button>
@@ -595,7 +812,7 @@ export function PresetDrawer({
                           data-testid="preset-card"
                           data-preset-id={preset.id}
                           onClick={() => onSelectPresetIndex(globalIndex)}
-                          className={`group flex cursor-pointer flex-col rounded-xl p-1.5 text-left transition-all duration-150 outline-none focus-visible:ring-2 focus-visible:ring-[#60A5FA]/70 ${
+                          className={`group flex cursor-pointer flex-col rounded-xl border-0 p-1.5 text-left outline-none transition-all duration-150 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#60A5FA]/70 ${
                             isActive
                               ? 'bg-[#3B82F6]/[0.18] text-white ring-1 ring-[#4F8FFF]/85 shadow-[0_4px_18px_rgba(59,130,246,0.22)]'
                               : 'bg-white/[0.04] text-slate-200 hover:bg-white/[0.08]'
@@ -658,17 +875,16 @@ export function PresetDrawer({
         </div>
 
         {/* Footer */}
-        <div className="flex items-center justify-between bg-white/[0.025] px-3.5 py-1.5 text-[11px] text-slate-400/80">
-          <span className="font-mono-num">
-            {feedback ||
-              (filterTab === 'favorites'
-                ? `共 ${totalMatches} 条收藏`
-                : `共 ${totalMatches} 套预设 · 已调参 ${modifiedCount} 套`)}
+        <div
+          data-testid="drawer-footer"
+          className="flex items-center justify-between bg-white/[0.025] px-3.5 py-1.5 text-[11px] text-slate-400/80"
+        >
+          <span data-testid="drawer-footer-count" className="font-mono-num">
+            {feedback || footerSummary}
           </span>
           <span>点击切换 · Esc 收起</span>
         </div>
       </section>
-
     </>
   );
 }

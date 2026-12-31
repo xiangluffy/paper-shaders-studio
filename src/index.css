@@ -47,6 +47,7 @@
     backdrop-filter: var(--studio-hud-blur);
     -webkit-backdrop-filter: var(--studio-hud-blur);
     border: 0;
+    outline: 0;
     box-shadow: var(--studio-hud-shadow);
   }
 
@@ -55,6 +56,7 @@
     backdrop-filter: var(--studio-hud-blur);
     -webkit-backdrop-filter: var(--studio-hud-blur);
     border: 0;
+    outline: 0;
     box-shadow: var(--studio-hud-shadow);
     transition: background-color 180ms ease, box-shadow 180ms ease, color 180ms ease;
   }
@@ -66,7 +68,7 @@
 
   .studio-glass:focus-visible,
   .studio-glass-interactive:focus-visible {
-    outline: none;
+    outline: 0;
     box-shadow: var(--studio-hud-shadow), 0 0 0 2px rgba(96, 165, 250, 0.7);
   }
 
@@ -77,6 +79,7 @@
     backdrop-filter: var(--studio-surface-blur);
     -webkit-backdrop-filter: var(--studio-surface-blur);
     border: 0;
+    outline: 0;
     box-shadow: var(--studio-surface-shadow);
   }
 }

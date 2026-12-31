@@ -4,7 +4,7 @@ import { ExportPopover, type ExportPopoverTab } from './components/ExportPopover
 import { HelperGuideModal } from './components/HelperGuideModal';
 import { ImagePalettePopover } from './components/ImagePalettePopover';
 import { ParamInspector } from './components/ParamInspector';
-import { PresetDrawer, type DrawerFilterTab } from './components/PresetDrawer';
+import { PresetDrawer, type DrawerPrimaryTab } from './components/PresetDrawer';
 import { TopBar } from './components/TopBar';
 import { WallpaperStage, type WallpaperStageHandle } from './components/WallpaperStage';
 import { ImagePlus, Monitor } from 'lucide-react';
@@ -16,16 +16,23 @@ import {
 } from './utils/imagePalette';
 import {
   ALL_PRESETS,
+  DYNAMIC_PRESETS,
   ENGINE_META,
   PRESET_BY_ID,
   PRESET_INDEX_BY_ID,
+  STATIC_WALLPAPER_PRESETS,
   generateHarmoniousPalette,
   getPresetDisplayTitle,
   isStaticPreset,
   resizePalette,
-  type EngineId,
+  type DynamicEngineId,
   type LumenPreset,
 } from './data/presets';
+import {
+  getCategoryPosition,
+  getPrimaryCategory,
+  stepWithinPrimaryCategory,
+} from './utils/hierarchy';
 import {
   capturePngFrame,
   computeLoopCycleDuration,
@@ -138,7 +145,7 @@ export default function App() {
   const [hudFocused, setHudFocused] = useState(false);
   const [hudVisible, setHudVisible] = useState(true);
   const [drawerOpen, setDrawerOpen] = useState(false);
-  const [drawerInitialTab, setDrawerInitialTab] = useState<DrawerFilterTab>('paper');
+  const [drawerInitialCategory, setDrawerInitialCategory] = useState<DrawerPrimaryTab>('dynamic');
   const [paramOpen, setParamOpen] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
   const [imagePaletteOpen, setImagePaletteOpen] = useState(false);
@@ -389,11 +396,44 @@ export default function App() {
     };
   }, []);
 
-  // Navigation helpers
-  const currentPresetIndex = PRESET_INDEX_BY_ID[preset.id] ?? 0;
+  // Navigation helpers (strictly scoped within current primary category)
+  const activeCategory = getPrimaryCategory(effectiveViewMode, preset);
+  const categoryPosition = useMemo(
+    () =>
+      getCategoryPosition(
+        effectiveViewMode,
+        preset,
+        store.favorites,
+        activeFavorite?.id ?? null
+      ),
+    [effectiveViewMode, preset, store.favorites, activeFavorite?.id]
+  );
   const currentFavoriteIndex = activeFavorite
     ? Math.max(0, store.favorites.findIndex((f) => f.id === activeFavorite.id))
     : 0;
+
+  const lastDynamicPresetIdRef = useRef<string>(
+    preset.engine !== 'static' ? preset.id : DYNAMIC_PRESETS[0].id
+  );
+  const lastStaticPresetIdRef = useRef<string>(
+    preset.engine === 'static' ? preset.id : STATIC_WALLPAPER_PRESETS[0].id
+  );
+  const lastDynamicPresetByEngineRef = useRef<Record<DynamicEngineId, string>>({
+    paper: ALL_PRESETS[ENGINE_META.paper.firstIndex].id,
+    lumen: ALL_PRESETS[ENGINE_META.lumen.firstIndex].id,
+    gradient: ALL_PRESETS[ENGINE_META.gradient.firstIndex].id,
+    cosmos: ALL_PRESETS[ENGINE_META.cosmos.firstIndex].id,
+  });
+
+  useEffect(() => {
+    if (effectiveViewMode !== 'preset') return;
+    if (preset.engine === 'static') {
+      lastStaticPresetIdRef.current = preset.id;
+    } else {
+      lastDynamicPresetIdRef.current = preset.id;
+      lastDynamicPresetByEngineRef.current[preset.engine] = preset.id;
+    }
+  }, [effectiveViewMode, preset]);
 
   const switchToPresetIndex = useCallback(
     (nextIndex: number) => {
@@ -424,6 +464,28 @@ export default function App() {
       wakeHud();
     },
     [wakeHud, isExportBusy]
+  );
+
+  const switchToPresetId = useCallback(
+    (presetId: string) => {
+      const idx = PRESET_INDEX_BY_ID[presetId];
+      switchToPresetIndex(idx ?? 0);
+    },
+    [switchToPresetIndex]
+  );
+
+  const openDrawerToCategory = useCallback(
+    (category: DrawerPrimaryTab) => {
+      setDrawerInitialCategory(category);
+      setDrawerOpen(true);
+      setHelperGuideOpen(false);
+      setExportOpen(false);
+      setParamOpen(false);
+      setImagePaletteOpen(false);
+      setShortcutOpen(false);
+      wakeHud();
+    },
+    [wakeHud]
   );
 
   const switchToFavoriteId = useCallback(
@@ -458,21 +520,39 @@ export default function App() {
     [store.favorites, wakeHud, isExportBusy]
   );
 
-  const handleSelectEngine = useCallback(
-    (engine: EngineId) => {
-      if (effectiveViewMode === 'preset' && preset.engine === engine) return;
-      switchToPresetIndex(ENGINE_META[engine].firstIndex);
+  const handleSelectDynamicCategory = useCallback(() => {
+    if (activeCategory === 'dynamic') {
+      openDrawerToCategory('dynamic');
+      return;
+    }
+    switchToPresetId(lastDynamicPresetIdRef.current);
+  }, [activeCategory, openDrawerToCategory, switchToPresetId]);
+
+  const handleSelectDynamicEngine = useCallback(
+    (engine: DynamicEngineId) => {
+      if (activeCategory === 'dynamic' && preset.engine === engine) {
+        wakeHud();
+        return;
+      }
+      const targetId =
+        lastDynamicPresetByEngineRef.current[engine] ??
+        ALL_PRESETS[ENGINE_META[engine].firstIndex].id;
+      switchToPresetId(targetId);
     },
-    [effectiveViewMode, preset.engine, switchToPresetIndex]
+    [activeCategory, preset.engine, switchToPresetId, wakeHud]
   );
 
-  const handleSelectFavoritesView = useCallback(() => {
-    if (store.favorites.length === 0) {
-      setDrawerInitialTab('favorites');
-      setDrawerOpen(true);
-      setExportOpen(false);
-      setParamOpen(false);
-      wakeHud();
+  const handleSelectStaticCategory = useCallback(() => {
+    if (activeCategory === 'static') {
+      openDrawerToCategory('static');
+      return;
+    }
+    switchToPresetId(lastStaticPresetIdRef.current);
+  }, [activeCategory, openDrawerToCategory, switchToPresetId]);
+
+  const handleSelectFavoritesCategory = useCallback(() => {
+    if (store.favorites.length === 0 || activeCategory === 'favorites') {
+      openDrawerToCategory('favorites');
       return;
     }
     const targetId =
@@ -480,7 +560,13 @@ export default function App() {
         ? activeFavoriteId
         : store.favorites[0].id;
     switchToFavoriteId(targetId);
-  }, [store.favorites, activeFavoriteId, switchToFavoriteId, wakeHud]);
+  }, [
+    store.favorites,
+    activeCategory,
+    activeFavoriteId,
+    openDrawerToCategory,
+    switchToFavoriteId,
+  ]);
 
   const handlePrev = useCallback(() => {
     if (effectiveViewMode === 'favorites' && store.favorites.length > 0) {
@@ -489,14 +575,15 @@ export default function App() {
       switchToFavoriteId(store.favorites[prevIdx].id);
       return;
     }
-    switchToPresetIndex(currentPresetIndex - 1);
+    const prevPreset = stepWithinPrimaryCategory(preset.id, -1);
+    switchToPresetId(prevPreset.id);
   }, [
     effectiveViewMode,
     store.favorites,
     currentFavoriteIndex,
     switchToFavoriteId,
-    switchToPresetIndex,
-    currentPresetIndex,
+    preset.id,
+    switchToPresetId,
   ]);
 
   const handleNext = useCallback(() => {
@@ -506,14 +593,15 @@ export default function App() {
       switchToFavoriteId(store.favorites[nextIdx].id);
       return;
     }
-    switchToPresetIndex(currentPresetIndex + 1);
+    const nextPreset = stepWithinPrimaryCategory(preset.id, 1);
+    switchToPresetId(nextPreset.id);
   }, [
     effectiveViewMode,
     store.favorites,
     currentFavoriteIndex,
     switchToFavoriteId,
-    switchToPresetIndex,
-    currentPresetIndex,
+    preset.id,
+    switchToPresetId,
   ]);
 
   useEffect(() => {
@@ -999,13 +1087,15 @@ export default function App() {
         handleRandomizeColors();
       } else if (e.key === 'p' || e.key === 'P' || e.key === 'k' || e.key === 'K') {
         e.preventDefault();
-        setDrawerInitialTab(effectiveViewMode === 'favorites' ? 'favorites' : preset.engine);
+        setDrawerInitialCategory(activeCategory);
         setDrawerOpen((v) => {
           const next = !v;
           if (next) {
+            setHelperGuideOpen(false);
             setExportOpen(false);
             setParamOpen(false);
             setImagePaletteOpen(false);
+            setShortcutOpen(false);
           }
           return next;
         });
@@ -1026,7 +1116,7 @@ export default function App() {
     shortcutHover,
     lumenNativeUI,
     lumenExportInteractive,
-    effectiveViewMode,
+    activeCategory,
     preset.engine,
     handlePrev,
     handleNext,
@@ -1544,6 +1634,14 @@ export default function App() {
     }, 60);
   }, []);
 
+  const hasOverlayOpen =
+    drawerOpen ||
+    paramOpen ||
+    imagePaletteOpen ||
+    exportOpen ||
+    helperGuideOpen ||
+    shortcutOpen;
+
   const effectiveHudVisible =
     hudVisible ||
     hudFocused ||
@@ -1583,21 +1681,21 @@ export default function App() {
         lumenExportInteractive={lumenExportInteractive}
       />
 
-      {/* Top-left: Engine switcher + Favorites entry + index */}
+      {/* Top-left: 3-pill primary category switcher + hover dynamic engine tray + scoped counter */}
       <TopBar
-        viewMode={effectiveViewMode}
+        activeCategory={activeCategory}
         activeEngine={preset.engine}
-        currentIndex={
-          effectiveViewMode === 'favorites' ? currentFavoriteIndex : currentPresetIndex
-        }
-        totalItems={
-          effectiveViewMode === 'favorites' ? store.favorites.length : ALL_PRESETS.length
-        }
+        currentIndex={categoryPosition.index}
+        totalItems={categoryPosition.total}
         favoritesCount={store.favorites.length}
         visible={effectiveHudVisible}
+        hasOverlayOpen={hasOverlayOpen}
         lumenNativeUI={lumenNativeUI}
-        onSelectEngine={handleSelectEngine}
-        onSelectFavorites={handleSelectFavoritesView}
+        onSelectDynamicCategory={handleSelectDynamicCategory}
+        onSelectDynamicEngine={handleSelectDynamicEngine}
+        onSelectStaticCategory={handleSelectStaticCategory}
+        onSelectFavoritesCategory={handleSelectFavoritesCategory}
+        onHoverActivity={wakeHud}
         onToggleLumenNativeUI={() => {
           setDrawerOpen(false);
           setParamOpen(false);
@@ -1714,7 +1812,7 @@ export default function App() {
       {/* Minimal frosted-glass quick-picker & favorites drawer */}
       <PresetDrawer
         isOpen={drawerOpen && !lumenNativeUI}
-        initialTab={drawerInitialTab}
+        initialCategory={drawerInitialCategory}
         activeViewMode={effectiveViewMode}
         activePresetId={preset.id}
         activeFavoriteId={activeFavorite?.id ?? null}
@@ -1821,15 +1919,15 @@ export default function App() {
         onPrev={handlePrev}
         onNext={handleNext}
         onToggleDrawer={() => {
-          setDrawerInitialTab(
-            effectiveViewMode === 'favorites' ? 'favorites' : preset.engine
-          );
+          setDrawerInitialCategory(activeCategory);
           setDrawerOpen((v) => {
             const next = !v;
             if (next) {
+              setHelperGuideOpen(false);
               setExportOpen(false);
               setParamOpen(false);
               setImagePaletteOpen(false);
+              setShortcutOpen(false);
             }
             return next;
           });

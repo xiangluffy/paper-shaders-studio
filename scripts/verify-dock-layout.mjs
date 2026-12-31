@@ -60,13 +60,20 @@ try {
     await mouse(600, 500);
     await delay(350);
     await evaluate('new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))');
-    const row = await evaluate(`(()=>{const rect=id=>{const r=document.querySelector('[data-testid="'+id+'"]').getBoundingClientRect();return {left:r.left,top:r.top,width:r.width,height:r.height}};return {preset:document.querySelector('[data-wallpaper-stage]')?.getAttribute('data-wallpaper-stage'),title:document.querySelector('[data-testid="dock-preset"]')?.textContent,colors:document.querySelector('[aria-label="当前配色数量"]')?.textContent,prev:rect('dock-prev'),next:rect('dock-next')}})()`);
+    const row = await evaluate(`(()=>{const rect=id=>{const r=document.querySelector('[data-testid="'+id+'"]').getBoundingClientRect();return {left:r.left,top:r.top,width:r.width,height:r.height}};const swatches=[...document.querySelectorAll('[data-testid="palette-swatch"]')].map(el=>{const r=el.getBoundingClientRect();return {w:r.width,h:r.height,round:Math.abs(r.width-r.height)<0.5}});const sc=document.querySelector('[data-testid="palette-scroll"]')?.getBoundingClientRect();const clipped=sc?[...document.querySelectorAll('[data-testid="palette-swatch"]')].some(el=>{const r=el.getBoundingClientRect();return r.top<sc.top-0.5||r.bottom>sc.bottom+0.5}):false;return {preset:document.querySelector('[data-wallpaper-stage]')?.getAttribute('data-wallpaper-stage'),title:document.querySelector('[data-testid="dock-preset"]')?.textContent,colors:document.querySelector('[aria-label="当前配色数量"]')?.textContent,prev:rect('dock-prev'),next:rect('dock-next'),swatchCount:swatches.length,allRound:swatches.every(s=>s.round),clipped}})()`);
+    if (!row.allRound || row.clipped) throw new Error(`Swatch clip/shape regression at ${label}: ${JSON.stringify(row)}`);
     rows.push({ label, ...row });
   };
   const choose = async (id) => {
     if (!await evaluate(`Boolean(document.querySelector('[aria-label="预设快选抽屉"]'))`)) await click('[data-testid="dock-preset"]');
     await until(`Boolean(document.querySelector('[aria-label="预设快选抽屉"]'))`);
-    await evaluate(`(()=>{const t=[...document.querySelectorAll('[role="tab"]')].find(e=>e.textContent.trim().startsWith('全部'));t?.click()})()`);
+    const isStatic = id.startsWith('static-');
+    if (isStatic) {
+      await click('[data-testid="drawer-primary-tab-static"]');
+    } else {
+      await click('[data-testid="drawer-primary-tab-dynamic"]');
+      await click('[data-testid="drawer-engine-filter-all"]');
+    }
     await click(`[data-testid="preset-card"][data-preset-id="${id}"]`);
     await until(`document.querySelector('[data-wallpaper-stage]')?.getAttribute('data-wallpaper-stage') === ${JSON.stringify(id)}`);
     await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
@@ -95,21 +102,54 @@ try {
   await click('[aria-label="关闭参数面板"]');
   await click('[title^="按当前"][title$="随机配色 (R)"]'); await measure('modified');
   await click('[aria-label="恢复默认设置"]'); await measure('reset-default');
+
+  // Verify two-level PresetDrawer covers all 132 dynamic + 2 static = 134 presets with no hover popup regression
   await click('[data-testid="dock-preset"]');
   await until(`Boolean(document.querySelector('[data-testid="preset-card"] img'))`);
-  await evaluate(`(()=>{const t=[...document.querySelectorAll('[role="tab"]')].find(e=>e.textContent.trim().startsWith('全部'));t.click()})()`);
-  await until(`document.querySelectorAll('[data-testid="preset-card"] img').length===134`);
+  await click('[data-testid="drawer-primary-tab-dynamic"]');
+  await click('[data-testid="drawer-engine-filter-all"]');
+  await until(`document.querySelectorAll('[data-testid="preset-card"] img').length===132`);
   const thumb = await evaluate(`(()=>{const e=document.querySelector('[data-testid="preset-card"] img');const r=e.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()`);
   await mouse(thumb.x, thumb.y); await delay(800);
-  const hoverCheck = await evaluate(`({images:document.querySelectorAll('[data-testid="preset-card"] img').length,largePreview:Boolean(document.querySelector('[aria-label*="大图"]') || document.querySelector('[data-testid="preset-preview-popover"]')),hasSnapshot:JSON.parse(localStorage.getItem('paper-shaders-studio:v2')||'{}').favorites?.length===0})`);
-  if (hoverCheck.largePreview || hoverCheck.images !== 134) throw new Error(`Drawer regression: ${JSON.stringify(hoverCheck)}`);
-  const spread = (button, key) => Math.max(...rows.map((row) => row[button][key])) - Math.min(...rows.map((row) => row[button][key]));
-  const ranges = { prevLeft: spread('prev', 'left'), prevTop: spread('prev', 'top'), nextLeft: spread('next', 'left'), nextTop: spread('next', 'top') };
+  const dynamicCheck = await evaluate(`({dynamicImages:document.querySelectorAll('[data-testid="preset-card"] img').length,hasSecondaryBar:Boolean(document.querySelector('[data-testid="drawer-secondary-bar"]')),largePreview:Boolean(document.querySelector('[aria-label*="大图"]') || document.querySelector('[data-testid="preset-preview-popover"]')),hasSnapshot:JSON.parse(localStorage.getItem('paper-shaders-studio:v2')||'{}').favorites?.length===0})`);
+  await click('[data-testid="drawer-primary-tab-static"]');
+  await until(`document.querySelectorAll('[data-testid="preset-card"] img').length===2`);
+  const staticCheck = await evaluate(`({staticImages:document.querySelectorAll('[data-testid="preset-card"] img').length,hasSecondaryBar:Boolean(document.querySelector('[data-testid="drawer-secondary-bar"]'))})`);
+  const hoverCheck = { ...dynamicCheck, ...staticCheck, totalImages: dynamicCheck.dynamicImages + staticCheck.staticImages };
+  if (hoverCheck.largePreview || hoverCheck.dynamicImages !== 132 || hoverCheck.staticImages !== 2 || hoverCheck.totalImages !== 134 || !dynamicCheck.hasSecondaryBar || staticCheck.hasSecondaryBar) {
+    throw new Error(`Drawer regression: ${JSON.stringify(hoverCheck)}`);
+  }
+
+  // Also verify static dock mode cycles strictly within static 1/2 <-> 2/2 with 0px drift
+  await click('[data-testid="preset-card"][data-preset-id="static-dream-funk-oled"]');
+  await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+  await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+  await until(`!document.querySelector('[aria-label="预设快选抽屉"]')`);
+  const staticRows = [];
+  for (const step of ['static-1', 'static-next-2', 'static-wrap-1']) {
+    await mouse(600, 500);
+    await delay(250);
+    const snap = await evaluate(`(()=>{const rect=id=>{const r=document.querySelector('[data-testid="'+id+'"]').getBoundingClientRect();return {left:r.left,top:r.top}};return {preset:document.querySelector('[data-wallpaper-stage]')?.getAttribute('data-wallpaper-stage'),counter:document.querySelector('[data-testid="top-bar-counter"]')?.textContent?.replace(/\\s+/g,' ').trim(),prev:rect('dock-prev'),next:rect('dock-next')}})()`);
+    staticRows.push({ step, ...snap });
+    if (step !== 'static-wrap-1') await click('[data-testid="dock-next"]');
+  }
+  if (staticRows[0].counter !== '1/2' || staticRows[1].counter !== '2/2' || staticRows[2].counter !== '1/2') {
+    throw new Error(`Static cycle regression: ${JSON.stringify(staticRows)}`);
+  }
+  const spreadList = (list, button, key) => Math.max(...list.map((row) => row[button][key])) - Math.min(...list.map((row) => row[button][key]));
+  const ranges = {
+    prevLeft: spreadList(rows, 'prev', 'left'),
+    prevTop: spreadList(rows, 'prev', 'top'),
+    nextLeft: spreadList(rows, 'next', 'left'),
+    nextTop: spreadList(rows, 'next', 'top'),
+    staticPrevLeft: spreadList(staticRows, 'prev', 'left'),
+    staticNextLeft: spreadList(staticRows, 'next', 'left'),
+  };
   if (Object.values(ranges).some((range) => range > 0.5)) throw new Error(`Dock moved: ${JSON.stringify(ranges)}`);
-  const report = { ok: true, viewport: { width: 1920, height: 1080, dpr: 1 }, ranges, hoverCheck, rows };
+  const report = { ok: true, viewport: { width: 1920, height: 1080, dpr: 1 }, ranges, hoverCheck, rows, staticRows };
   const out = path.resolve(process.env.FOCUSLAB_DOCK_REPORT || '.studio-runtime/phase2-dock-layout.json');
   await fs.mkdir(path.dirname(out), { recursive: true }); await fs.writeFile(out, JSON.stringify(report, null, 2));
-  console.log(JSON.stringify({ ok: true, viewport: report.viewport, ranges, samples: rows.length, report: out }));
+  console.log(JSON.stringify({ ok: true, viewport: report.viewport, ranges, samples: rows.length, staticSamples: staticRows.length, hoverCheck, report: out }));
 } finally {
   socket?.close(); browser.kill('SIGTERM');
   await delay(250);

@@ -26,6 +26,17 @@ import {
 
 export type EngineId = 'paper' | 'lumen' | 'gradient' | 'cosmos' | 'static';
 
+export type DynamicEngineId = Exclude<EngineId, 'static'>;
+
+export type PrimaryCategory = 'dynamic' | 'static' | 'favorites';
+
+export const DYNAMIC_ENGINE_ORDER: readonly DynamicEngineId[] = [
+  'paper',
+  'lumen',
+  'gradient',
+  'cosmos',
+] as const;
+
 export type PaperComponentName =
   | 'MeshGradient'
   | 'GrainGradient'
@@ -139,6 +150,8 @@ export interface StaticWallpaperPreset extends BasePreset {
   naturalHeight: number;
   /** Subtitle / series badge shown in search and metadata (e.g. DREAM FUNK). */
   subtitle?: string;
+  /** Optional sub-category for future multi-series static packs (hidden in drawer when < 2 distinct values). */
+  subCategory?: string;
   /** Extensible source discriminator for curated packs or future music cover art. */
   sourceKind?: 'curated' | 'album-cover';
   /** Additional search tokens (Chinese/English/aliases) matched in PresetDrawer. */
@@ -1510,6 +1523,7 @@ export const STATIC_WALLPAPER_PRESETS: StaticWallpaperPreset[] = [
     group: '静态壁纸 · DREAM FUNK',
     codeName: 'DREAM FUNK',
     subtitle: 'DREAM FUNK',
+    subCategory: '梦幻放克',
     label: '梦幻放克 · 无界黑',
     imageSrc: '/wallpapers/static/dream-funk-oled.png',
     naturalWidth: 3840,
@@ -1527,6 +1541,7 @@ export const STATIC_WALLPAPER_PRESETS: StaticWallpaperPreset[] = [
     group: '静态壁纸 · DREAM FUNK',
     codeName: 'DREAM FUNK',
     subtitle: 'DREAM FUNK',
+    subCategory: '梦幻放克',
     label: '梦幻放克 · 午夜蓝',
     imageSrc: '/wallpapers/static/dream-funk-ambient.png',
     naturalWidth: 3840,
@@ -1540,11 +1555,15 @@ export const STATIC_WALLPAPER_PRESETS: StaticWallpaperPreset[] = [
   },
 ];
 
-export const ALL_PRESETS: WallpaperPreset[] = [
+export const DYNAMIC_PRESETS: WallpaperPreset[] = [
   ...PAPER_PRESETS,
   ...LUMEN_PRESETS,
   ...GRADIENT_PRESETS,
   ...COSMOS_PRESETS,
+];
+
+export const ALL_PRESETS: WallpaperPreset[] = [
+  ...DYNAMIC_PRESETS,
   ...STATIC_WALLPAPER_PRESETS,
 ];
 
